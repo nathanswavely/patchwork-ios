@@ -7,8 +7,8 @@ supports. This app aims for parity of function and layout on public-facing
 features first, then member actions, in a native iOS feel rather than the web's
 styling.
 
-**Last checked:** web `v0.35.2` (origin/main `9b4b4bf`) against app main
-`ef158ad`, on 2026-11-11.
+**Last checked:** web `v0.36.0` (`1d6f060`) against app main `910d183`, on
+2026-12-01.
 
 ## Keeping it current
 
@@ -46,24 +46,24 @@ two to each other.
 | `/events/:id` | Partial | `Events` (detail) | No "detach" for an imported event (`POST events/{id}/detach`) |
 | `/events/new`, `/events/:id/edit` | Built | `EventForm`, `EventPosting`, `EventEditing` | Opened from the patch, not as a bare page |
 | `/discover` | Built | `Discover` | |
-| `/dashboard` | Built | `Dashboard` | Attention needed, Add a patch |
+| `/dashboard` | Partial | `Dashboard` | Attention needed, Add a patch. Since v0.36.0 the web splits "Needs you" (invitations, requests, votes owed, then your own requests waiting on an answer) from "Coming up", and every line names its patch |
 | `/notifications` | Partial | `Notifications` | Rows don't name the sender (`node_name`). The web dropped its category chips; the app keeps them |
 | `/activity` | Not yet | | What's New feed, `GET /api/v1/activity`. The web has no link to it yet either |
 | `/about`, `/label`, `/lining`, `/governance`, `/privacy`, `/terms` | Built | `QuiltInfo` | One info stack on the account menu |
 | `/ai` | Not yet | | Patchwork & AI page, `GET /api/v1/ai`. Belongs in the `QuiltInfo` stack and in `Links.swift` |
 | `/patches/:slug` | Built | `PatchProfile`, `PatchProfileParts` | Docked profile and four glimpses. No nonprofit badge yet (below) |
 | `/patches/:slug/events` | Built | `PatchCalendar` | ICS and RSS subscribe |
-| `/patches/:slug/members` | Built | `PatchMembers` | |
-| `/patches/:slug/governance` and below: docs, history, propose, proposals, record, rules, new | Built | `Governance`, `PatchGovernance`, `GovernanceDocuments`, `DocumentAuthoring`, `ProposalDetail`, `ProposalForm`, `RulesChange*` | The interim-admin offer has no Accept or Decline (below) |
+| `/patches/:slug/members` | Partial | `PatchMembers` | Since v0.36.0 the web lists outstanding invitations to admins, each with who sent it (`invited_by`); the app shows only their count |
+| `/patches/:slug/governance` and below: docs, history, propose, proposals, record, rules, new | Partial | `Governance`, `PatchGovernance`, `GovernanceDocuments`, `DocumentAuthoring`, `ProposalDetail`, `ProposalForm`, `RulesChange*` | The Record misreads a struck record, and v0.36.0's governance additions aren't here yet (below). The interim-admin offer has no Accept or Decline (below) |
 | `/patches/:slug/noticeboard`, `/:id`, `/new` | Built | `PatchNoticeboard`, `NoticeDetail`, `Noticeboard` | |
 | `/patches/:slug/claim`, `/setup` | Built | `Claiming`, `PatchCreation` | |
 | `/patches/:slug/settings/info`, `/appearance` | Built | `PatchForm` (edit mode), `PatchSettings` | Edit patch, from the profile's ⋯ menu |
 | `/patches/:slug/settings/members`, `/noticeboard` | Built | `PatchAdmin`, `JoinRequests`, `NoticeReports` | Doors at the head of the admin's rooms |
 | `/patches/:slug/settings/intro`, `/sources`, `/notifications`, `/verification`, `/danger` | Website | | Admin-only. The edit form links out |
-| `/patches/new`, `/submit` | Built | `PatchCreation`, `PatchSuggestion` | |
+| `/patches/new`, `/submit` | Partial | `PatchCreation`, `PatchSuggestion` | Since v0.36.0 the web asks a new patch's timezone (`POST /nodes` takes `timezone`); the app sets it only in Edit patch |
 | `/quilts/:host/patches/:slug` | Partial | `RemotePatch` | Read-only; no Follow for a patch on another quilt (`users/me/remote-follows`) |
 | `/users/:username` | Built | `PersonProfile` | |
-| `/invite/:token` | Built | `AccountInvites` | |
+| `/invite/:token` | Built | `AccountInvites` | Doesn't yet say who sent the invitation (`invited_by` on `users/me/invitations`, v0.36.0) |
 | `/login`, `/signup/complete`, `/welcome` | Built | `SignIn`, `Welcome`, `Passkeys` | Code sign-in and passkeys |
 | `/login/link/:token`, `/claims/verify-email` | Website | | Email links. They stay in the browser and aren't claimed by app links |
 | `/settings`, `/settings/notifications`, `/settings/patches`, `/settings/security` | Built | `Settings`, `NotificationPreferences`, `MyPatches`, `Passkeys` | |
@@ -76,6 +76,8 @@ two to each other.
 | Feature | Status | In the app | Notes |
 |---|---|---|---|
 | AI disclosure: the question on every form that posts, the "Made with AI" tag, the patch's AI work badge, the reader's hide switch, the `unlabelled_ai` report reason | Built | `AIUse`, the posting forms, `Events`, `NoticeDetail`, `ProposalDetail`, `PatchCard`, `Settings` | Web ADR 2026-10-20. Follows the quilt's `ai_disclosure`; on `required` a post is refused in the form, before the server would refuse it |
+| Struck records on the governance Record (v0.36.0, client-breaking) | Not yet | `GovernanceRecordEntry` | **Fix first.** `GET nodes/{slug}/governance/record` keeps a record an admin marked entered in error, with `entered_in_error: true`; the app shows it as if it still counted. It should be crossed out and labelled. Council entries also gain `stood_down`, which the app drops |
+| Governance from v0.36.0 | Not yet | | A member can stand for a vacant seat (a membership proposal naming themselves). A member can file minutes on a patch that decides elsewhere (always members-only). The meeting-place note (`venue_note` in the rules) shows on the Governance tab and is edited with the rules. An admin can strike a record (`POST nodes/{slug}/attestations/{id}/strike`, step-up). Rules changes already carry `venue_note` through untouched |
 | Interim-admin offer (`membership.interim_offer`) | Not yet | | Accept or Decline on the governance overview: `POST nodes/{slug}/interim-offer/accept` and `/decline` |
 | Nonprofit badge (`nodes.nonprofit`) | Not yet | | Shown on the patch head; set on create, on suggest and in Edit patch |
 | Search inside a patch | Not yet | | `search=` on `/events`, `/nodes/{slug}/proposals`, `/nodes/{slug}/members`, as `.searchable` |
