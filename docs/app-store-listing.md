@@ -53,9 +53,9 @@ Seamlet is free and open source. Lancaster's quilt is featured when you first op
 
 ## Keywords (100, commas, no spaces)
 
-community,local,events,neighborhood,town,groups,clubs,venues,noticeboard,co-op,vote,calendar,civic
+local,events,neighborhood,groups,clubs,venues,noticeboard,co-op,vote,calendar,civic
 
-(Leaves out "Seamlet" and "Patchwork", which the name already covers.)
+(Leaves out "Seamlet" and "Patchwork", which the name already covers, and "community" and "town", which the subtitle does.)
 
 ## URLs
 
