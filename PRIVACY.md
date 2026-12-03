@@ -54,4 +54,4 @@ If this policy changes, the new version will be posted at this address with a ne
 
 ## Contact
 
-For questions about the app, open an issue at <https://github.com/nathanswavely/patchwork-ios/issues>, or email Swavely Creative Co at _PRIVACY CONTACT EMAIL_. For questions about the data a quilt holds, contact that quilt's stewards. They're named on the quilt's Label page.
+For questions about the app, open an issue at <https://github.com/nathanswavely/patchwork-ios/issues>, or email Swavely Creative Co at <nathan@swavelycreative.com>. For questions about the data a quilt holds, contact that quilt's stewards. They're named on the quilt's Label page.
