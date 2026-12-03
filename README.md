@@ -8,7 +8,7 @@ SwiftUI, iOS 17+, no third-party code dependencies (the only bundled third-party
 
 Open `Patchwork.xcodeproj` in Xcode, choose the Patchwork scheme and an iPhone simulator, and Run. The project is checked in; XcodeGen is only needed after changing `project.yml` (`xcodegen generate --spec project.yml` from the repository root).
 
-The app's identity is `com.swavelycreative.patchwork` on team `H886Z8M8DG`, version 0.1.0, build 1: raise `CURRENT_PROJECT_VERSION` in `project.yml` for every upload. A fork builds under its own team and bundle identifier — change both in `project.yml` — and then cannot use passkeys on any quilt until that quilt lists the fork too (see Passkeys below).
+The app's identity is `com.swavelycreative.patchwork` on team `H886Z8M8DG`, version 1.0. The version (`MARKETING_VERSION` in `project.yml`) must match the App Store version being prepared in App Store Connect. Builds reach TestFlight from Xcode Cloud: every push to `main` archives the app and uploads it, numbered by Xcode Cloud, so `CURRENT_PROJECT_VERSION` only matters for an upload made by hand. A fork builds under its own team and bundle identifier — change both in `project.yml` — and then cannot use passkeys on any quilt until that quilt lists the fork too (see Passkeys below).
 
 Normal launches use live APIs. Add `--preview` to the scheme's launch arguments for clearly labeled fictional, offline design data in Debug builds. Preview connections are never persisted. Remove that argument to return to real quilts.
 

@@ -17,9 +17,11 @@ settings:
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
     TARGETED_DEVICE_FAMILY: '1,2'
-    # What TestFlight and the App Store read. Bump the build for every
-    # upload; the version when what people get changes.
-    MARKETING_VERSION: 0.1.0
+    # What TestFlight and the App Store read. The version must match the App
+    # Store version being prepared in App Store Connect; raise it when what
+    # people get changes. Xcode Cloud stamps its own run number as the build
+    # on every archive, so the build here only matters for a local upload.
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: 1
 targets:
   Patchwork:
