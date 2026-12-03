@@ -884,18 +884,35 @@ struct GovernanceRecordEntry: Decodable, Identifiable, Hashable {
     let outcome: String?
     let actor: String?
     let names: [String]?
-    var id: String { "\(kind)|\(at ?? "")|\(title)" }
+    /// On a council attestation: who the meeting took off the council.
+    var stoodDown: [String]? = nil
+    /// An attestation an admin struck through (web v0.36.0). It stays on the
+    /// record, crossed out, because a minutes book crosses a line out rather
+    /// than tearing out the page, and it counts for nothing.
+    var enteredInError: Bool? = nil
+    /// On a seat added or removed: how many seats the council had after it.
+    var seats: Int? = nil
+    var id: String { "\(kind)|\(at ?? "")|\(title)|\(outcome ?? "")" }
+    var struck: Bool { enteredInError == true }
+    /// Said under a struck entry, in words and not only by the line through
+    /// it, so VoiceOver and a quick reader both hear it.
+    static let struckNote = "Entered in error. This record counts for nothing."
     var kindLabel: String {
         switch kind {
         case "vote": return "Vote"
         case "direct": return "Direct change"
         case "election": return "Election"
         case "council": return "Council"
+        case "seat": return "Seat"
         case "adoption": return "Adopted elsewhere"
         default: return kind.capitalized
         }
     }
-    var settled: Bool { !["unsettled", "failed", "lapsed"].contains(outcome ?? "") }
+    /// Drawn muted, as the web draws it: what failed, lapsed, or took someone
+    /// off the council, and anything struck.
+    var settled: Bool {
+        !struck && !["unsettled", "failed", "lapsed", "vacated", "vacated_inactivity", "stood_down"].contains(outcome ?? "")
+    }
     /// Names as a person reads them aloud: a record is prose.
     private func listOf(_ names: [String]) -> String {
         if names.count == 1 { return names[0] }
@@ -914,12 +931,33 @@ struct GovernanceRecordEntry: Decodable, Identifiable, Hashable {
             if outcome == "declined" { return actor.map { "Declined by \($0)." } ?? "Declined by the maintainer." }
             return actor.map { "Applied by \($0)." } ?? "Applied without a vote."
         case "election":
-            guard outcome == "seated" else { return "Settled nothing. Nobody was elected." }
+            // Leads with the fact: "Settled nothing" read as a dispute when
+            // it means nobody turned up (web F-107, ADR 106).
+            guard outcome == "seated" else { return "Nobody was elected. The seats it was for are unchanged." }
             if let names, !names.isEmpty { return "The members seated \(listOf(names))." }
             return "The members seated a council."
         case "council":
-            if let names, !names.isEmpty { return "Seated \(listOf(names))." }
-            return "A meeting chose the council."
+            var line = "A meeting chose the council."
+            if let names, !names.isEmpty { line = "Seated \(listOf(names))." }
+            if let stoodDown, !stoodDown.isEmpty { return "\(line) \(listOf(stoodDown)) stood down." }
+            return line
+        case "seat":
+            switch outcome {
+            case "seat_added", "seat_removed":
+                let by = actor.map { " By \($0)." } ?? ""
+                guard let seats else { return by.trimmingCharacters(in: .whitespaces) }
+                return "The council went to \(seats) seat\(seats == 1 ? "" : "s").\(by)"
+            case "vacated_inactivity":
+                return "Their seat was vacated: they had taken no part in governance here for the patch’s inactivity period."
+            case "vacated":
+                return "Their seat was vacated."
+            case "stepped_in":
+                return "Stepped in as an interim admin, under this patch’s succession policy."
+            case "made_admin":
+                return actor.map { "Made an admin by \($0)." } ?? "Made an admin."
+            default:
+                return actor.map { "Stopped being an admin. Recorded by \($0)." } ?? "Stopped being an admin."
+            }
         case "adoption":
             return "A meeting adopted this text."
         default:
