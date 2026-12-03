@@ -53,14 +53,14 @@ Seamlet is free and open source. Lancaster's quilt is featured when you first op
 
 ## Keywords (100, commas, no spaces)
 
-community,local,events,neighborhood,town,groups,clubs,venues,noticeboard,co-op,vote,calendar,civic
+local,events,neighborhood,groups,clubs,venues,noticeboard,co-op,vote,calendar,civic
 
-(Leaves out "Seamlet" and "Patchwork", which the name already covers.)
+(Leaves out "Seamlet" and "Patchwork", which the name already covers, and "community" and "town", which the subtitle does.)
 
 ## URLs
 
-- **Support URL (required):** _needs your answer_. A support URL has to open a page where someone can reach you. Options: the contact form you have planned for Lancaster, or for now `https://github.com/nathanswavely/patchwork-ios/issues`.
-- **Privacy policy URL (required):** _needs your answer_. `https://lancasterpatchwork.org/privacy` covers the Lancaster quilt, not the app. The app's own policy can be short: the app collects nothing itself and talks only to the quilts you choose, and each quilt's own policy covers what that quilt keeps.
+- **Support URL (required):** `https://github.com/nathanswavely/patchwork-ios/issues` (set in App Store Connect).
+- **Privacy policy URL (required):** `https://github.com/nathanswavely/patchwork-ios/blob/main/PRIVACY.md` (set in App Store Connect). The policy is `PRIVACY.md` in this repo. It covers the app, and points to each quilt's own policy for what that quilt keeps.
 - **Marketing URL (optional):** leave empty, or use the project's site.
 
 ## Category
