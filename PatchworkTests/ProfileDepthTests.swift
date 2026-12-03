@@ -245,7 +245,7 @@ final class ProfileDepthTests: XCTestCase {
         XCTAssertFalse(entries[1].settled)
         XCTAssertEqual(entries[2].outcomeLine, "Applied by Rowan Hale.")
         XCTAssertEqual(entries[3].outcomeLine, "The members seated Ana, Sam and Kit.")
-        XCTAssertEqual(entries[4].outcomeLine, "Settled nothing. Nobody was elected.")
+        XCTAssertEqual(entries[4].outcomeLine, "Nobody was elected. The seats it was for are unchanged.")
         XCTAssertEqual(entries[5].outcomeLine, "A meeting adopted this text.")
         XCTAssertEqual(entries[0].kindLabel, "Vote")
         XCTAssertEqual(entries[2].kindLabel, "Direct change")
@@ -258,6 +258,44 @@ final class ProfileDepthTests: XCTestCase {
         XCTAssertEqual(entry.outcomeLine, "A meeting chose the council.")
         let one = try decoder().decode(GovernanceRecordEntry.self, from: Data(#"{"kind":"council","title":"C","names":["Ana"]}"#.utf8))
         XCTAssertEqual(one.outcomeLine, "Seated Ana.")
+    }
+
+    // MARK: - Struck records and seats (web v0.36.0)
+
+    func testAStruckRecordStaysButCountsForNothing() throws {
+        let json = #"""
+        {"items":[
+        {"kind":"council","at":"2026-03-12T12:00:00Z","title":"March council","names":["Kit"],"stood_down":["Sam"],"entered_in_error":true},
+        {"kind":"council","at":"2026-03-05T12:00:00Z","title":"March council","names":["Ana","Kit"],"stood_down":["Sam"]}],
+        "public_governance_record":"everyone"}
+        """#
+        let entries = try XCTUnwrap(try decoder().decode(GovernanceRecordPage.self, from: Data(json.utf8)).items)
+        XCTAssertEqual(entries.count, 2, "a struck record is crossed out, not dropped")
+        XCTAssertTrue(entries[0].struck)
+        XCTAssertFalse(entries[0].settled, "a struck record is drawn muted")
+        XCTAssertEqual(entries[0].outcomeLine, "Seated Kit. Sam stood down.")
+        XCTAssertFalse(entries[1].struck)
+        XCTAssertTrue(entries[1].settled)
+        XCTAssertEqual(entries[1].outcomeLine, "Seated Ana and Kit. Sam stood down.")
+        XCTAssertNotEqual(entries[0].id, entries[1].id)
+        XCTAssertEqual(GovernanceRecordEntry.struckNote, "Entered in error. This record counts for nothing.")
+    }
+
+    func testSeatEntriesSayWhatHappenedToTheCouncil() throws {
+        func line(_ json: String) throws -> GovernanceRecordEntry {
+            try decoder().decode(GovernanceRecordEntry.self, from: Data(json.utf8))
+        }
+        let added = try line(#"{"kind":"seat","title":"Seat","outcome":"seat_added","actor":"Rowan","seats":3}"#)
+        XCTAssertEqual(added.kindLabel, "Seat")
+        XCTAssertEqual(added.outcomeLine, "The council went to 3 seats. By Rowan.")
+        XCTAssertEqual(try line(#"{"kind":"seat","title":"S","outcome":"seat_removed","seats":1}"#).outcomeLine, "The council went to 1 seat.")
+        XCTAssertEqual(try line(#"{"kind":"seat","title":"S","outcome":"seat_removed","actor":"Rowan"}"#).outcomeLine, "By Rowan.")
+        let vacated = try line(#"{"kind":"seat","title":"S","outcome":"vacated"}"#)
+        XCTAssertEqual(vacated.outcomeLine, "Their seat was vacated.")
+        XCTAssertFalse(vacated.settled)
+        XCTAssertEqual(try line(#"{"kind":"seat","title":"S","outcome":"made_admin","actor":"Rowan"}"#).outcomeLine, "Made an admin by Rowan.")
+        XCTAssertEqual(try line(#"{"kind":"seat","title":"S","outcome":"stepped_in"}"#).outcomeLine, "Stepped in as an interim admin, under this patch’s succession policy.")
+        XCTAssertEqual(try line(#"{"kind":"seat","title":"S","outcome":"stood_down"}"#).outcomeLine, "Stopped being an admin.")
     }
 
     // MARK: - Query and feed addresses

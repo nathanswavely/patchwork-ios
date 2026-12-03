@@ -685,16 +685,25 @@ struct GovernanceRecordList: View {
                         Spacer()
                         if let day = ProfileDate.day(entry.at) { Text(day).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted) }
                     }
-                    Text(entry.title).font(Font.pw.headline).foregroundStyle(Color.pwText).fixedSize(horizontal: false, vertical: true)
-                    Text(entry.outcomeLine).font(Font.pw.subheadline)
+                    // Struck through, not removed: a minutes book crosses a
+                    // line out, and the line stays readable (web F-078).
+                    Text(entry.title).font(Font.pw.headline).strikethrough(entry.struck)
+                        .foregroundStyle(entry.struck ? Color.pwTextMuted : Color.pwText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(entry.outcomeLine).font(Font.pw.subheadline).strikethrough(entry.struck)
                         .foregroundStyle(entry.settled ? Color.pwText : Color.pwTextMuted)
                         .fixedSize(horizontal: false, vertical: true)
                     if let summary = entry.summary, !summary.isEmpty {
-                        Text(summary).font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                        Text(summary).font(Font.pw.footnote).strikethrough(entry.struck).foregroundStyle(Color.pwTextMuted)
+                    }
+                    if entry.struck {
+                        Text(GovernanceRecordEntry.struckNote).font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.vertical, 4)
-                .accessibilityIdentifier("recordRow")
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(entry.struck ? "recordRowStruck" : "recordRow")
             }
             if loading { ProgressView("Loading the record…") }
             if let error {
