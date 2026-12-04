@@ -189,6 +189,7 @@ struct SettingsIndex: View {
                     row("Notifications", detail: "What reaches you, and how", symbol: "bell", id: "settingsNotifications") { NotificationPreferencesView() }
                     row("Security", detail: "Recovery codes and devices", symbol: "lock", id: "settingsSecurity") { SecuritySettings() }
                     row("My Patches", detail: "Visibility and who can reach you", symbol: "square.grid.2x2", id: "settingsPatches") { MyPatchesSettings(onExit: onExit) }
+                    row(Blocking.settingsTitle, detail: Blocking.settingsDetail, symbol: "hand.raised", id: "settingsBlocked") { BlockedPeopleSettings() }
                     row("Your data", detail: "Download or take a copy", symbol: "square.and.arrow.down", id: "settingsData") { YourDataSettings() }
                 }
                 // Last, alone, and red: the one thing on this list that cannot

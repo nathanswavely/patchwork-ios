@@ -1757,8 +1757,12 @@ enum PreviewData {
             guard let holders = c.reactions[emoji], !holders.isEmpty else { return nil }
             return ["emoji": emoji, "count": holders.count, "me": !reader.isEmpty && holders.contains(reader)]
         }
+        let hidden = hasBlocked(c.authorId)
+        let username = c.authorId == me ? ((accountFields["username"] as? String) ?? "samplereader")
+            : people.first { $0.id == c.authorId }?.username ?? ""
         return [
-            "id": c.id, "body": c.body, "author_name": c.authorName, "author_id": c.authorId,
+            "id": c.id, "body": hidden ? "" : c.body, "author_name": c.authorName, "author_id": c.authorId,
+            "author_username": username, "hidden_by_block": hidden,
             "created_at": stamp(minutesAgo: c.createdMinutesAgo),
             "updated_at": stamp(minutesAgo: c.editedMinutesAgo ?? c.createdMinutesAgo),
             "parent_id": c.parentId.map { $0 as Any } ?? NSNull(),
@@ -2535,7 +2539,8 @@ enum PreviewData {
             "author_username": n.authorUsername, "author_display_name": n.authorName,
             "reply_count": noticeReplies.filter { $0.noticeId == n.id }.count,
             "ai_use": n.aiUse.map { $0 as Any } ?? NSNull(),
-        ]
+        ].merging(hasBlocked(n.authorId)
+            ? ["title": "", "body": "", "image_url": "", "image_alt": "", "hidden_by_block": true] : [:]) { $1 }
     }
 
     private static func replyJSON(_ r: FixtureReply) -> [String: Any] {
@@ -2543,7 +2548,7 @@ enum PreviewData {
             "id": r.id, "notice_id": r.noticeId, "author_id": r.authorId, "body": r.body,
             "created_at": stamp(minutesAgo: r.createdMinutesAgo), "updated_at": stamp(minutesAgo: r.createdMinutesAgo),
             "author_username": r.authorUsername, "author_display_name": r.authorName,
-        ]
+        ].merging(hasBlocked(r.authorId) ? ["body": "", "hidden_by_block": true] : [:]) { $1 }
     }
 
     /// One page of rows after a cursor, and the cursor after it: the id of
@@ -2742,6 +2747,7 @@ enum PreviewData {
     private static func resetPeople() {
         contactItems = []
         contactShares = [:]
+        blocked = []
         hiddenMemberships = []
         preferenceRows = [:]
         clubRoster = freshClubRoster
@@ -3347,6 +3353,46 @@ enum PreviewData {
                 "joined_at": "2026-02-01T10:00:00Z"]
     }
 
+    // MARK: Blocking
+
+    /// The people the reader has blocked, newest first: id and how long ago.
+    /// Private to the reader, and gone at sign-out with everything else.
+    private static var blocked: [(id: String, minutesAgo: Int)] = []
+    private static func hasBlocked(_ id: String) -> Bool { signedIn && blocked.contains { $0.id == id } }
+
+    /// `GET users/me/blocked`: the whole list, unpaged, as the server sends it.
+    private static func blockRead(_ path: String) throws -> String? {
+        guard path == "users/me/blocked" else { return nil }
+        guard signedIn else { throw APIError.unauthenticated }
+        let items = blocked.compactMap { row -> [String: Any]? in
+            guard let person = people.first(where: { $0.id == row.id }) else { return nil }
+            return ["user_id": person.id, "username": person.username, "display_name": person.name,
+                    "avatar_url": "", "blocked_at": stamp(minutesAgo: row.minutesAgo)]
+        }
+        return serialize(["items": items])
+    }
+
+    /// `PUT` and `DELETE users/me/blocked/{id}`, both idempotent. Yourself is
+    /// a 400 and nobody is a 404, in the server's words.
+    private static func blockWrite(_ method: String, _ path: String) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 4, parts[0] == "users", parts[1] == "me", parts[2] == "blocked" else { return nil }
+        guard signedIn else { throw APIError.unauthenticated }
+        let id = parts[3]
+        switch method {
+        case "PUT":
+            guard id != me else { throw APIError.message("you cannot block yourself", status: 400) }
+            guard people.contains(where: { $0.id == id }) else { throw APIError.message("user not found", status: 404) }
+            if !blocked.contains(where: { $0.id == id }) { blocked.insert((id, 0), at: 0) }
+            return #"{"status":"blocked"}"#
+        case "DELETE":
+            blocked.removeAll { $0.id == id }
+            return #"{"status":"unblocked"}"#
+        default:
+            throw APIError.status(405)
+        }
+    }
+
     /// `GET users/{username}`. The reader's own profile is built from the
     /// account and the membership set the writes mutate, so it says what
     /// Settings and the Dashboard say; anybody else is a fixture. An
@@ -3381,6 +3427,7 @@ enum PreviewData {
             "avatar_url": "", "links": person.links.map { ["url": $0.url, "label": $0.label] },
             "moved_to": person.movedTo, "created_at": person.since,
             "memberships": person.memberships.map { membershipJSON($0.slug, $0.role) },
+            "blocked_by_viewer": hasBlocked(person.id),
             "contact": shares ? person.contact.enumerated().map { index, item -> [String: Any] in
                 var row: [String: Any] = ["id": "\(person.id)-contact-\(index)", "kind": item.kind, "value": item.value, "position": index]
                 // `label` is omitempty on the server.
@@ -3405,6 +3452,7 @@ enum PreviewData {
         if let answer = try adminWrite(method, path, fields: fields) { return answer }
         if let answer = try eventWrite(method, path, fields: fields) { return answer }
         if let answer = try peopleWrite(method, path, fields: fields) { return answer }
+        if let answer = try blockWrite(method, path) { return answer }
         if let answer = try notificationWrite(method, path) { return answer }
         if let answer = try governanceWrite(method, path, fields: fields) { return answer }
         if let answer = try noticeboardWrite(method, path, fields: fields) { return answer }
@@ -3500,7 +3548,7 @@ enum PreviewData {
         let withheldOverview = #"{"rules":{"decision_method":"admin","leadership_model":"maintainer","leadership_venue":"patchwork","proposal_venue":"patchwork"},"admins":[],"admins_withheld":true,"proposals_withheld":true,"election":null,"seats":[],"next_term_end":"","next_contest_opens":"","membership_policy":"invite_only","member_count":8,"document_count":0,"open_proposals":0,"passed_proposals":0,"rejected_proposals":0,"needs_vote":0}"#
         let record = #"{"items":[{"kind":"vote","at":"2026-08-14T12:00:00Z","title":"Amend the studio hours","link":"/patches/common-thread/governance/demo-proposal-3","outcome":"carried"},{"kind":"vote","at":"2026-06-08T12:00:00Z","title":"Buy a second kiln","outcome":"lapsed"},{"kind":"direct","at":"2026-04-02T12:00:00Z","title":"Publish the charter","outcome":"applied","actor":"Rowan Hale"},{"kind":"council","at":"2026-03-12T12:00:00Z","title":"Council chosen at the March meeting","names":["Kit Moreno"],"stood_down":["Sam Okafor"],"entered_in_error":true},{"kind":"council","at":"2026-03-05T12:00:00Z","title":"Council chosen at the March meeting","names":["Ana Lindqvist","Kit Moreno"],"stood_down":["Sam Okafor"]},{"kind":"seat","at":"2026-02-20T12:00:00Z","title":"A seat was added","outcome":"seat_added","actor":"Rowan Hale","seats":3}],"public_governance_record":"everyone"}"#
         let json: String
-        if let governed = try adminRead(path, query: query) ?? governanceRead(path, query: query) ?? noticeboardRead(path, query: query) ?? peopleRead(path, query: query) ?? personRead(path) ?? claimRead(path) { json = governed } else {
+        if let governed = try adminRead(path, query: query) ?? governanceRead(path, query: query) ?? noticeboardRead(path, query: query) ?? peopleRead(path, query: query) ?? personRead(path) ?? blockRead(path) ?? claimRead(path) { json = governed } else {
         switch path {
         case "instance": json = #"{"name":"Sample quilt","description":"A fictional quilt for exploring the native app.","geography":{"timezone":"America/New_York","latitude":40.04,"longitude":-76.3},"neighbor_quilts":[{"name":"Neighbor quilt","url":"https://neighbor.example.org"}],"stats":{"node_count":12,"event_count":34,"member_count":5},"version":"v0.0.0-preview","submissions_enabled":true,"email_enabled":true,"ai_disclosure":"\#(aiRequired ? "required" : "optional")"}"#
         case "label": json = ###"{"published":true,"stewards":[{"username":"samplesteward","display_name":"Sample Steward","avatar_url":"","blurb":"Keeps the lights on and answers the email."}],"prose":"## Why this exists\n\nThis quilt is fictional, and so is everything on this page. It is here so the app has something to draw.\n\nThe figures below are **made up**, and *nobody* is billed for them. Even `code` and ***both at once*** are only here to be looked at.\n\n- No real money changes hands.\n- No real person is named.","cost_items":[{"service":"Sample Hosting","purpose":"the server (where all this lives)","why":"invented, for the preview","amount_minor":1200,"period":"monthly"},{"service":"Sample Domain","purpose":"the address","why":"also invented","amount_minor":1800,"period":"yearly"}],"currency":"USD","total_monthly_minor":1350,"stale":true,"stated_on":"2026-01-01","version":"v0.0.0-preview","federation":false,"multi_quilt":false,"support_url":"https://example.org/support","feedback_url":"https://example.org/feedback","seamripped_from_name":"","seamripped_from_url":""}"###

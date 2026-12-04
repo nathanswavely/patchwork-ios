@@ -114,9 +114,9 @@ Draft. The app sends data only to the quilt you sign in to, and Lancaster's quil
 >
 > To sign in: account menu (top right) → Sign in → "Use a recovery code instead" → enter the username and a recovery code. Each recovery code works once; spare codes: _CODE-2_, _CODE-3_.
 >
-> People post only inside patches (community groups) they belong to; there is no public feed and no private messaging. A notice or reply can be reported ("Report this notice", "Report this reply"), and those reports go to the patch's admins. A person can be reported from their profile ("Report this person"), and that report goes to the quilt's stewards. A person can block another person from their profile's ⋯ menu. To delete an account: Settings → Delete account.
+> People post only inside patches (community groups) they belong to; there is no public feed and no private messaging. A notice or reply can be reported ("Report this notice", "Report this reply"), and those reports go to the patch's admins. A person can be reported from their profile ("Report this person"), and that report goes to the quilt's stewards. A person can block another person with "Block" on their profile, or beside any notice, reply or comment they wrote; Settings → Blocked people lists them, each with Unblock. To delete an account: Settings → Delete account.
 
-The blocking line only holds once the block is built (server and web are in progress, then the app). Check each menu path against the build before submitting.
+Blocking needs the server change (web #494) deployed to Lancaster and an app build with blocking before submitting. Check each path against that build.
 
 ## Screenshots
 

@@ -68,6 +68,10 @@ struct ProposalDetailView: View {
     @State private var commentBusy = false
     @State private var commentFailure: String?
     @State private var deleting: ProposalComment?
+    @State private var blocking: BlockTarget?
+    /// Only a report asked for with a block: comments have no Report of
+    /// their own here.
+    @State private var reporting: ReportTarget?
     @State private var reacting: Set<String> = []
     /// Which of the discussion's fields has the keyboard. The bar steps
     /// aside while one does: over a keyboard it would cover what is typed.
@@ -221,6 +225,11 @@ struct ProposalDetailView: View {
         }
         .signInGate($signingIn)
         .personDestination($person, quilt: quilt, close: close)
+        .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .blockSheet($blocking, reporting: $reporting, api: api)
+        // A block or an unblock folds comments away or brings them back. The
+        // proposal itself is an act, and is never hidden.
+        .onChange(of: session.blockEpoch) { _, _ in Task { await loadComments() } }
         .task { await load(); await loadComments() }
         .refreshable { await load(); await loadComments() }
         // Signing in changes who is asking: `can_vote`, `my_vote` and every
@@ -586,7 +595,34 @@ struct ProposalDetailView: View {
         }
     }
 
-    private func commentCard(_ comment: ProposalComment, reply: Bool) -> some View {
+    @ViewBuilder private func commentCard(_ comment: ProposalComment, reply: Bool) -> some View {
+        if comment.hidden { hiddenCard(comment, reply: reply) } else { wholeCard(comment, reply: reply) }
+    }
+
+    /// A blocked person's comment: the line, and Delete for whoever may
+    /// delete it (web CommentThread). Its replies still follow it, each
+    /// their own card.
+    private func hiddenCard(_ comment: ProposalComment, reply: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HiddenByBlockLine(name: comment.author, username: comment.authorUsername ?? "", id: nil) { person = $0 }
+            if acting && Discussion.canDelete(comment, me: meID, standing: standing, isInstanceAdmin: isInstanceAdmin) {
+                HStack(spacing: 18) {
+                    smallAct("Delete", id: "commentDelete") { deleting = comment }
+                    Spacer(minLength: 0)
+                }
+                .disabled(commentBusy)
+            }
+        }
+        .padding(.vertical, 4)
+        .padding(.leading, reply ? 16 : 0)
+        .overlay(alignment: .leading) {
+            if reply { Rectangle().fill(Color.pwBorder).frame(width: 2) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("commentHidden")
+    }
+
+    private func wholeCard(_ comment: ProposalComment, reply: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(comment.author).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
@@ -655,7 +691,9 @@ struct ProposalDetailView: View {
         let canReply = canDiscuss && !reply
         let canEdit = acting && Discussion.canEdit(comment, me: meID)
         let canDelete = acting && Discussion.canDelete(comment, me: meID, standing: standing, isInstanceAdmin: isInstanceAdmin)
-        if canReply || canEdit || canDelete {
+        let canBlock = Blocking.canBlock(authorId: comment.authorId ?? "", username: comment.authorUsername ?? "",
+                                         hidden: comment.hidden, me: meID)
+        if canReply || canEdit || canDelete || canBlock {
             HStack(spacing: 18) {
                 if canReply {
                     smallAct("Reply", id: "commentReply") {
@@ -671,6 +709,13 @@ struct ProposalDetailView: View {
                 }
                 if canDelete {
                     smallAct("Delete", id: "commentDelete") { deleting = comment }
+                }
+                if canBlock {
+                    smallAct("Block", id: "commentBlock") {
+                        blocking = BlockTarget(userId: comment.authorId ?? "", name: comment.author,
+                                               username: comment.authorUsername ?? "")
+                    }
+                    .accessibilityLabel(Blocking.trigger(comment.author))
                 }
                 Spacer(minLength: 0)
             }
