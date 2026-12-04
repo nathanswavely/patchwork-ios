@@ -1600,6 +1600,10 @@ enum PreviewData {
                 FixtureComment(id: "comment-3", body: "That would be a great help. Thank you.",
                                authorId: "u2", authorName: "Imani Osei", createdMinutesAgo: 20 * 60, parentId: "comment-2",
                                reactions: [:]),
+                // A reply to a reply: the third level the thread draws.
+                FixtureComment(id: "comment-4", body: "I can cover the second Tuesday.",
+                               authorId: "u1", authorName: "Rowan Hale", createdMinutesAgo: 10 * 60, parentId: "comment-3",
+                               reactions: [:]),
             ],
             "demo-proposal-6": [
                 FixtureComment(id: "comment-6", body: "Thursdays work for the regulars I’ve asked.",
@@ -1751,7 +1755,9 @@ enum PreviewData {
         return serialize(object)
     }
 
-    private static func commentJSON(_ c: FixtureComment, replies: [FixtureComment]) -> [String: Any] {
+    /// One comment and, from `all`, every reply under it at any depth, the
+    /// way the server builds the tree since v0.38.0.
+    private static func commentJSON(_ c: FixtureComment, in all: [FixtureComment]) -> [String: Any] {
         let reader = signedIn ? me : ""
         let reactions = Discussion.emoji.compactMap { emoji -> [String: Any]? in
             guard let holders = c.reactions[emoji], !holders.isEmpty else { return nil }
@@ -1766,7 +1772,7 @@ enum PreviewData {
             "created_at": stamp(minutesAgo: c.createdMinutesAgo),
             "updated_at": stamp(minutesAgo: c.editedMinutesAgo ?? c.createdMinutesAgo),
             "parent_id": c.parentId.map { $0 as Any } ?? NSNull(),
-            "replies": replies.map { commentJSON($0, replies: []) },
+            "replies": all.filter { $0.parentId == c.id }.map { commentJSON($0, in: all) },
             "reactions": reactions,
         ]
     }
@@ -1774,7 +1780,7 @@ enum PreviewData {
     private static func threadJSON(_ id: String) -> String {
         let all = threads[id] ?? []
         let top = all.filter { $0.parentId == nil }
-        let items = top.map { c in serialize(commentJSON(c, replies: all.filter { $0.parentId == c.id })) }
+        let items = top.map { c in serialize(commentJSON(c, in: all)) }
         return "{\"items\":[\(items.joined(separator: ","))]}"
     }
 
@@ -1952,7 +1958,7 @@ enum PreviewData {
                 let comment = FixtureComment(id: "comment-\(commentSerial)", body: body, authorId: me, authorName: myName,
                                              createdMinutesAgo: 0, parentId: parent, reactions: [:])
                 threads[p.id, default: []].append(comment)
-                return serialize(commentJSON(comment, replies: []))
+                return serialize(commentJSON(comment, in: []))
             default:
                 throw APIError.status(405)
             }
@@ -1969,7 +1975,7 @@ enum PreviewData {
             comment.body = body
             comment.editedMinutesAgo = 0
             threads[proposalID]![index] = comment
-            return serialize(commentJSON(comment, replies: []))
+            return serialize(commentJSON(comment, in: []))
         case ("DELETE", 2):
             guard comment.authorId == me || role(slug) == "admin" else { throw APIError.message("insufficient permissions", status: 403) }
             // The replies and the reactions go with it: there is no tombstone.

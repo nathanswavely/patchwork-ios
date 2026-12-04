@@ -1055,6 +1055,9 @@ enum SignInOutcome: Equatable {
     /// The address has no account yet. The token is the quilt's proof that
     /// this address answered its code, and it is spent by `auth/signup`.
     case usernameRequired(token: String)
+    /// The address has no account, and this quilt takes new accounts by
+    /// invitation only (web v0.38.0, `invite_only`).
+    case inviteRequired
 }
 
 /// Both sign-in posts and `auth/me` answer at the same level: either the user
@@ -1076,6 +1079,7 @@ struct SignInResponse: Decodable {
         else { user = try? User(from: decoder) }
     }
     func outcome() throws -> SignInOutcome {
+        if status == "invite_required" { return .inviteRequired }
         if status == "username_required" {
             guard let token = signupToken, !token.isEmpty else { throw APIError.response }
             return .usernameRequired(token: token)

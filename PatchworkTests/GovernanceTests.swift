@@ -102,6 +102,22 @@ final class GovernanceTests: XCTestCase {
         XCTAssertEqual(Discussion.count(page.items ?? []), 2, "items plus their replies")
     }
 
+    /// v0.38.0 sends replies to replies. The thread draws three levels, as
+    /// the web does: a Reply under the third answers its parent, and anything
+    /// deeper is drawn at the third rather than lost.
+    func testRepliesToRepliesAreDrawnThreeDeep() {
+        func c(_ id: String, _ replies: [ProposalComment] = []) -> ProposalComment {
+            ProposalComment(id: id, replies: replies)
+        }
+        let tree = [c("a", [c("b", [c("c", [c("d")])]), c("e")]), c("f")]
+        let rows = Discussion.rows(tree)
+        XCTAssertEqual(rows.map(\.id), ["a", "b", "c", "d", "e", "f"], "in thread order")
+        XCTAssertEqual(rows.map(\.depth), [0, 1, 2, 2, 1, 0])
+        XCTAssertEqual(rows.map(\.replyTo), ["a", "b", "b", "b", "e", "f"],
+                       "a reply under a reply to a reply joins its parent's replies")
+        XCTAssertEqual(Discussion.count(tree), 6, "every level counts")
+    }
+
     // MARK: - Time left
 
     func testTimeLeftCeilsDaysFloorsHoursAndCeilsMinutes() {

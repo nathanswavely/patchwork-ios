@@ -584,10 +584,7 @@ struct ProposalDetailView: View {
             if comments != nil && items.isEmpty {
                 Text("No comments yet.").font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
             }
-            ForEach(items) { comment in
-                commentCard(comment, reply: false)
-                ForEach(comment.replies ?? []) { reply in commentCard(reply, reply: true) }
-            }
+            ForEach(Discussion.rows(items)) { row in commentCard(row) }
             if canDiscuss { composer }
         } header: {
             heading(comments == nil ? "Discussion" : "Discussion (\(Discussion.count(items)))")
@@ -595,14 +592,22 @@ struct ProposalDetailView: View {
         }
     }
 
-    @ViewBuilder private func commentCard(_ comment: ProposalComment, reply: Bool) -> some View {
-        if comment.hidden { hiddenCard(comment, reply: reply) } else { wholeCard(comment, reply: reply) }
+    @ViewBuilder private func commentCard(_ row: Discussion.ThreadRow) -> some View {
+        Group {
+            if row.comment.hidden { hiddenCard(row.comment) } else { wholeCard(row) }
+        }
+        .padding(.leading, CGFloat(row.depth) * 16)
+        .overlay(alignment: .leading) {
+            if row.depth > 0 {
+                Rectangle().fill(Color.pwBorder).frame(width: 2).padding(.leading, CGFloat(row.depth - 1) * 16)
+            }
+        }
     }
 
     /// A blocked person's comment: the line, and Delete for whoever may
     /// delete it (web CommentThread). Its replies still follow it, each
     /// their own card.
-    private func hiddenCard(_ comment: ProposalComment, reply: Bool) -> some View {
+    private func hiddenCard(_ comment: ProposalComment) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HiddenByBlockLine(name: comment.author, username: comment.authorUsername ?? "", id: nil) { person = $0 }
             if acting && Discussion.canDelete(comment, me: meID, standing: standing, isInstanceAdmin: isInstanceAdmin) {
@@ -614,16 +619,13 @@ struct ProposalDetailView: View {
             }
         }
         .padding(.vertical, 4)
-        .padding(.leading, reply ? 16 : 0)
-        .overlay(alignment: .leading) {
-            if reply { Rectangle().fill(Color.pwBorder).frame(width: 2) }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("commentHidden")
     }
 
-    private func wholeCard(_ comment: ProposalComment, reply: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func wholeCard(_ row: Discussion.ThreadRow) -> some View {
+        let comment = row.comment
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(comment.author).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
                 Spacer(minLength: 8)
@@ -639,21 +641,19 @@ struct ProposalDetailView: View {
                     .font(Font.pw.body).foregroundStyle(Color.pwText)
             }
             reactions(comment)
-            commentActions(comment, reply: reply)
+            commentActions(comment)
+            // The box opens under the comment whose Reply was pressed and
+            // posts to `replyTo`: on a reply to a reply, its parent.
             if replyingTo == comment.id {
                 inlineField("Write a reply…", text: $replyText, id: "replyField")
                 inlineActions(primary: "Reply", enabled: !replyText.trimmed.isEmpty, id: "replyPost") {
-                    post(replyText, parent: comment.id)
+                    post(replyText, parent: row.replyTo)
                 } cancel: { replyingTo = nil; replyText = "" }
             }
         }
         .padding(.vertical, 4)
-        .padding(.leading, reply ? 16 : 0)
-        .overlay(alignment: .leading) {
-            if reply { Rectangle().fill(Color.pwBorder).frame(width: 2) }
-        }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(reply ? "replyRow" : "commentRow")
+        .accessibilityIdentifier(row.depth == 0 ? "commentRow" : "replyRow")
     }
 
     @ViewBuilder private func reactions(_ comment: ProposalComment) -> some View {
@@ -687,8 +687,8 @@ struct ProposalDetailView: View {
         }
     }
 
-    @ViewBuilder private func commentActions(_ comment: ProposalComment, reply: Bool) -> some View {
-        let canReply = canDiscuss && !reply
+    @ViewBuilder private func commentActions(_ comment: ProposalComment) -> some View {
+        let canReply = canDiscuss
         let canEdit = acting && Discussion.canEdit(comment, me: meID)
         let canDelete = acting && Discussion.canDelete(comment, me: meID, standing: standing, isInstanceAdmin: isInstanceAdmin)
         let canBlock = Blocking.canBlock(authorId: comment.authorId ?? "", username: comment.authorUsername ?? "",
