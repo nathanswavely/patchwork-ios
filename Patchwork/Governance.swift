@@ -511,10 +511,44 @@ enum Discussion {
         }
     }
 
-    /// Items plus their replies. The server sends no count, and the web's
-    /// badge reads a field that does not exist.
+    /// Every comment in the tree, replies to replies included. The server
+    /// sends no count, and the web's badge reads a field that does not exist.
     static func count(_ comments: [ProposalComment]) -> Int {
-        comments.reduce(0) { $0 + 1 + ($1.replies?.count ?? 0) }
+        comments.reduce(0) { $0 + 1 + count($1.replies ?? []) }
+    }
+
+    /// One comment as the thread draws it: how far in, and which comment a
+    /// Reply under it answers.
+    struct ThreadRow: Identifiable, Hashable {
+        let comment: ProposalComment
+        /// 0 a comment, 1 a reply, 2 a reply to a reply.
+        let depth: Int
+        /// The parent a reply written under this row is posted to.
+        let replyTo: String
+        var id: String { comment.id }
+    }
+
+    /// The tree as rows, the way the web's thread draws it since v0.38.0:
+    /// three levels. A reply to a reply is the deepest level shown, so an
+    /// answer to one joins its parent's replies rather than opening a fourth
+    /// level, and anything the server holds deeper is drawn at the third,
+    /// in order, rather than lost.
+    static func rows(_ comments: [ProposalComment]) -> [ThreadRow] {
+        var rows: [ThreadRow] = []
+        func deeper(_ replies: [ProposalComment], under parent: String) {
+            for reply in replies {
+                rows.append(ThreadRow(comment: reply, depth: 2, replyTo: parent))
+                deeper(reply.replies ?? [], under: parent)
+            }
+        }
+        for comment in comments {
+            rows.append(ThreadRow(comment: comment, depth: 0, replyTo: comment.id))
+            for reply in comment.replies ?? [] {
+                rows.append(ThreadRow(comment: reply, depth: 1, replyTo: reply.id))
+                deeper(reply.replies ?? [], under: reply.id)
+            }
+        }
+        return rows
     }
 
     /// Who may comment and react (web ADR 050, ADR 117): an active admin,

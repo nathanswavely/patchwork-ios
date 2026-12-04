@@ -42,6 +42,29 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(flow.step, .done(sampleUser))
     }
 
+    /// v0.38.0: a quilt that takes new accounts by invitation answers the
+    /// code with `invite_required`, or refuses the signup with that code. No
+    /// username is asked for, and the way on is another address.
+    func testAnInviteOnlyQuiltStopsAtTheInvitationStep() {
+        var flow = SignInFlow()
+        flow.apply(.codeSent(email: "new@example.org"))
+        flow.code = "123456"
+        flow.apply(.inviteRequired)
+        XCTAssertEqual(flow.step, .inviteRequired(email: "new@example.org"))
+        XCTAssertEqual(flow.code, "", "the spent code does not wait in a field")
+        flow.apply(.useDifferentEmail)
+        XCTAssertEqual(flow.step, .email)
+        XCTAssertEqual(flow.email, "", "the address with no account is not offered again")
+
+        var signup = SignInFlow()
+        signup.apply(.codeSent(email: "late@example.org"))
+        signup.apply(.usernameRequired(token: "t"))
+        signup.apply(.inviteRequired)
+        XCTAssertEqual(signup.step, .inviteRequired(email: "late@example.org"), "a signup refused for want of an invitation")
+        XCTAssertEqual(SignInSheet.byInvitation("Lancaster Patchwork"),
+                       "New accounts on Lancaster Patchwork are by invitation. To create one, open the invite link you were sent.")
+    }
+
     func testAWrongCodeStaysOnTheCodeStepAndSaysWhy() {
         var flow = SignInFlow()
         flow.apply(.codeSent(email: "reader@example.org"))
@@ -195,6 +218,9 @@ final class SignInTests: XCTestCase {
 
         let handoff = try decoder.decode(SignInResponse.self, from: Data(#"{"status":"username_required","signup_token":"demo-signup"}"#.utf8))
         XCTAssertEqual(try handoff.outcome(), .usernameRequired(token: "demo-signup"))
+
+        let invitation = try decoder.decode(SignInResponse.self, from: Data(#"{"status":"invite_required"}"#.utf8))
+        XCTAssertEqual(try invitation.outcome(), .inviteRequired)
 
         let bare = try decoder.decode(SignInResponse.self, from: Data(#"{"id":"u2","username":"theo"}"#.utf8))
         XCTAssertEqual(bare.user?.title, "@theo", "a person with no display name is their handle")
