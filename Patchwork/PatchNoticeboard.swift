@@ -82,7 +82,7 @@ struct PatchNoticeboard: View {
                             NavigationLink {
                                 NoticeDetailView(quilt: quilt, initial: notice, close: close) { stale = true; changed() }
                             } label: { NoticeRow(notice: notice) }
-                            .accessibilityIdentifier("noticeRow")
+                            .accessibilityIdentifier(notice.hiddenByBlock ? "noticeRowHidden" : "noticeRow")
                             // The row is the notice's door, so its author
                             // cannot be a second one inside it: they are a
                             // press away instead, where there is somebody.
@@ -178,6 +178,8 @@ struct PatchNoticeboard: View {
         // A report acted on or a setting saved from a room pushed over this
         // one: a notice may be gone, and who posts may have changed.
         .onChange(of: session.adminRevision) { _, _ in Task { await load() } }
+        // A block or an unblock: a notice's row folds away, or comes back.
+        .onChange(of: session.blockEpoch) { _, _ in Task { await load() } }
     }
 
     /// The two rooms the board's admin keeps: the reports, with what is
@@ -268,6 +270,20 @@ struct PatchNoticeboard: View {
 struct NoticeRow: View {
     let notice: Notice
     var body: some View {
+        if notice.hiddenByBlock { hidden } else { whole }
+    }
+    /// The reader blocked the author: the one line, inert because the row
+    /// is the notice's door, and the replies, which are other people's and
+    /// still open the notice.
+    private var hidden: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HiddenByBlockLine(name: notice.author, username: notice.authorUsername, id: nil)
+            Text(Noticeboard.repliesLabel(notice)).font(Font.pw.captionSemibold).foregroundStyle(Color.pwTextMuted)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+    }
+    private var whole: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(notice.title).font(Font.pw.headline).foregroundStyle(Color.pwText)
                 .fixedSize(horizontal: false, vertical: true)

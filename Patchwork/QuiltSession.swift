@@ -155,6 +155,12 @@ struct LaunchLens: Equatable {
     /// hold their own copy, and read it again when this moves.
     @Published private(set) var adminRevision = 0
     func adminChanged() { adminRevision += 1 }
+    /// The same signal for the reader's blocks: moved after every block and
+    /// unblock the server accepts. A profile, a notice, a board, a proposal's
+    /// discussion and the blocked list each read their copy again, so what
+    /// a blocked person wrote folds away (or comes back) wherever it shows.
+    @Published private(set) var blockEpoch = 0
+    func blocksChanged() { blockEpoch += 1 }
     /// Whether what is on screen is what was kept from the last launch
     /// (QuiltKeep) rather than what the quilt has said this time.
     private var drawnFromKeep = false

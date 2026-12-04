@@ -39,20 +39,24 @@ struct Notice: Decodable, Identifiable, Hashable {
     var replyCount: Int = 0
     /// Whether AI wrote it (`generated` is the only answer shown).
     var aiUse: String? = nil
+    /// The reader has blocked the author: the server sent no title, body or
+    /// image, only who wrote it and where it sits (web ADR "a block is the
+    /// reader's, not the room's").
+    var hiddenByBlock: Bool = false
 
     init(id: String, nodeId: String = "", authorId: String = "", title: String = "", body: String = "",
          imageUrl: String = "", imageAlt: String = "", repliesOpen: Bool = true, membersTold: Bool = false,
          createdAt: String = "", updatedAt: String = "", authorUsername: String = "", authorDisplayName: String = "",
-         replyCount: Int = 0) {
+         replyCount: Int = 0, hiddenByBlock: Bool = false) {
         self.id = id; self.nodeId = nodeId; self.authorId = authorId; self.title = title; self.body = body
         self.imageUrl = imageUrl; self.imageAlt = imageAlt; self.repliesOpen = repliesOpen; self.membersTold = membersTold
         self.createdAt = createdAt; self.updatedAt = updatedAt; self.authorUsername = authorUsername
-        self.authorDisplayName = authorDisplayName; self.replyCount = replyCount
+        self.authorDisplayName = authorDisplayName; self.replyCount = replyCount; self.hiddenByBlock = hiddenByBlock
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, nodeId, authorId, title, body, imageUrl, imageAlt, repliesOpen, membersTold
-        case createdAt, updatedAt, authorUsername, authorDisplayName, replyCount, aiUse
+        case createdAt, updatedAt, authorUsername, authorDisplayName, replyCount, aiUse, hiddenByBlock
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -66,6 +70,7 @@ struct Notice: Decodable, Identifiable, Hashable {
         authorUsername = text(.authorUsername); authorDisplayName = text(.authorDisplayName)
         replyCount = ((try? c.decodeIfPresent(Int.self, forKey: .replyCount)) ?? nil) ?? 0
         aiUse = (try? c.decodeIfPresent(String.self, forKey: .aiUse)) ?? nil
+        hiddenByBlock = ((try? c.decodeIfPresent(Bool.self, forKey: .hiddenByBlock)) ?? nil) ?? false
     }
 
     var author: String { Noticeboard.author(displayName: authorDisplayName, username: authorUsername) }
@@ -88,16 +93,20 @@ struct NoticeReply: Decodable, Identifiable, Hashable {
     var updatedAt: String = ""
     var authorUsername: String = ""
     var authorDisplayName: String = ""
+    /// See `Notice.hiddenByBlock`: the body is withheld, the row stays.
+    var hiddenByBlock: Bool = false
 
     init(id: String, noticeId: String = "", authorId: String = "", body: String = "", createdAt: String = "",
-         updatedAt: String = "", authorUsername: String = "", authorDisplayName: String = "") {
+         updatedAt: String = "", authorUsername: String = "", authorDisplayName: String = "",
+         hiddenByBlock: Bool = false) {
         self.id = id; self.noticeId = noticeId; self.authorId = authorId; self.body = body
         self.createdAt = createdAt; self.updatedAt = updatedAt
         self.authorUsername = authorUsername; self.authorDisplayName = authorDisplayName
+        self.hiddenByBlock = hiddenByBlock
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, noticeId, authorId, body, createdAt, updatedAt, authorUsername, authorDisplayName
+        case id, noticeId, authorId, body, createdAt, updatedAt, authorUsername, authorDisplayName, hiddenByBlock
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -106,6 +115,7 @@ struct NoticeReply: Decodable, Identifiable, Hashable {
         noticeId = text(.noticeId); authorId = text(.authorId); body = text(.body)
         createdAt = text(.createdAt); updatedAt = text(.updatedAt)
         authorUsername = text(.authorUsername); authorDisplayName = text(.authorDisplayName)
+        hiddenByBlock = ((try? c.decodeIfPresent(Bool.self, forKey: .hiddenByBlock)) ?? nil) ?? false
     }
 
     var author: String { Noticeboard.author(displayName: authorDisplayName, username: authorUsername) }

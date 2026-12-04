@@ -26,6 +26,9 @@ struct PersonProfile: View {
     @State private var notFound: String?
     @State private var error: String?
     @State private var reporting: ReportTarget?
+    @State private var blocking: BlockTarget?
+    @State private var unblocking = false
+    @State private var unblockFailure: String?
 
     private var api: PatchworkAPI { PatchworkAPI(base: quilt.url) }
     /// Signed in to the quilt this person is on. A profile read from another
@@ -85,10 +88,13 @@ struct PersonProfile: View {
             }
         }
         .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .blockSheet($blocking, reporting: $reporting, api: api)
         .task { if person == nil { await load() } }
         .refreshable { await load() }
         // Signing in or out changes the contact card and the acts.
         .onChange(of: session.me?.id) { _, _ in Task { await load() } }
+        // A block or an unblock, made here or anywhere: `blocked_by_viewer`.
+        .onChange(of: session.blockEpoch) { _, _ in Task { await load() } }
     }
 
     // MARK: The head
@@ -136,9 +142,10 @@ struct PersonProfile: View {
         }
     }
 
-    /// One act, the web's: your own profile is edited in Settings' own
-    /// Profile page, pushed here; anybody else's can be reported, by a
-    /// reader who is signed in.
+    /// The web's acts: your own profile is edited in Settings' own Profile
+    /// page, pushed here; anybody else's can be reported and blocked, by a
+    /// reader who is signed in. Once blocked, Block gives way to the fact
+    /// and the one way back, which acts at once.
     @ViewBuilder private func act(_ person: Person) -> some View {
         if isSelf {
             NavigationLink { ProfileSettings() } label: {
@@ -146,7 +153,7 @@ struct PersonProfile: View {
             }
             .accessibilityIdentifier("personEdit")
         } else if signedIn, !person.id.isEmpty {
-            Button {
+            let report = Button {
                 reporting = ReportTarget(kind: .user, id: person.id, subject: person.name)
             } label: {
                 Text("Report").font(Font.pw.subheadlineMedium).inkAction("flag")
@@ -155,6 +162,76 @@ struct PersonProfile: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Report this person")
             .accessibilityIdentifier("personReport")
+            if person.blockedByViewer {
+                report
+                blockedLine(person)
+            } else {
+                let block = Button {
+                    blocking = BlockTarget(userId: person.id, name: person.name, username: person.username)
+                } label: {
+                    Text(Blocking.trigger(person.name)).font(Font.pw.subheadlineMedium).inkAction("hand.raised")
+                        .frame(minHeight: 30).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("personBlock")
+                // Side by side where they fit, each its own width; stacked
+                // where a long name at a large size would not.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 18) {
+                        report.fixedSize()
+                        block.fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        report
+                        block
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func blockedLine(_ person: Person) -> some View {
+        HStack(spacing: 12) {
+            Text(Blocking.done(person.name))
+                .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("personBlockedLine")
+            Spacer(minLength: 8)
+            Button { unblock(person) } label: {
+                Text("Unblock").font(Font.pw.subheadlineSemibold)
+            }
+            .buttonStyle(.bordered)
+            .tint(Color.pwAccent)
+            .disabled(unblocking)
+            .accessibilityLabel("Unblock \(person.name)")
+            .accessibilityIdentifier("personUnblock")
+        }
+        if let unblockFailure {
+            Label { Text(unblockFailure).font(Font.pw.footnote) } icon: {
+                Image(systemName: "exclamationmark.circle").font(Font.pw.footnote)
+            }
+            .foregroundStyle(Color.pwText)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("personUnblockFailure")
+        }
+    }
+
+    private func unblock(_ person: Person) {
+        guard !unblocking else { return }
+        unblocking = true
+        unblockFailure = nil
+        Task {
+            defer { unblocking = false }
+            do {
+                try await api.unblock(person.id)
+                Blocking.announce(Blocking.undone(person.name))
+                session.blocksChanged()
+            } catch APIError.unauthenticated {
+                session.signedOut()
+            } catch {
+                unblockFailure = ProposalDetailView.sentence(error, fallback: Blocking.unblockFallback)
+            }
         }
     }
 

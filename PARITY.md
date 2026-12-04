@@ -67,6 +67,7 @@ two to each other.
 | `/login`, `/signup/complete`, `/welcome` | Built | `SignIn`, `Welcome`, `Passkeys` | Code sign-in and passkeys |
 | `/login/link/:token`, `/claims/verify-email` | Website | | Email links. They stay in the browser and aren't claimed by app links |
 | `/settings`, `/settings/notifications`, `/settings/patches`, `/settings/security` | Built | `Settings`, `NotificationPreferences`, `MyPatches`, `Passkeys` | |
+| `/settings/blocked` | Built | `BlockedPeopleSettings` | Each with Unblock; the rest of a row opens the person |
 | `/settings/quilts` | Not yet | `QuiltSwitcher` (device only) | Connected quilts synced with the account (`users/me/quilts`) |
 | `/admin`, `/admin/*` | Website | | Instance administration |
 | `/patches/:slug/` + `manage*`, `charters*`, `proposals*`, `events/:id`, `governance-setup` | Redirect | `Links.swift` | |
@@ -77,6 +78,7 @@ two to each other.
 |---|---|---|---|
 | AI disclosure: the question on every form that posts, the "Made with AI" tag, the patch's AI work badge, the reader's hide switch, the `unlabelled_ai` report reason | Built | `AIUse`, the posting forms, `Events`, `NoticeDetail`, `ProposalDetail`, `PatchCard`, `Settings` | Web ADR 2026-10-20. Follows the quilt's `ai_disclosure`; on `required` a post is refused in the form, before the server would refuse it |
 | Struck records on the governance Record (v0.36.0, client-breaking) | Built | `GovernanceRecordEntry`, `GovernanceRecordList` | A record marked `entered_in_error` stays on the Record, crossed out and muted, under the web's "Entered in error. This record counts for nothing." Council entries name who stood down (`stood_down`). The `seat` entries (a seat added or removed with the council's new size, vacated, stepped in, made admin) read as the web's do. Striking a record is still the website's |
+| Blocking a person (web #494, ADR "a block is the reader's, not the room's") | Built | `Blocking`, `PersonProfile`, `NoticeDetail`, `PatchNoticeboard`, `PatchProfile`, `ProposalDetail` | Block beside Report on a profile, a notice, a reply and a proposal comment; the web's sheet as a full-height sheet with its "also report" toggle. A blocked person's notice, reply or comment reads "Hidden. You blocked {name}" in its place, and an admin keeps their tools on it. No toast: the item changing is the confirmation, and VoiceOver says it |
 | Governance from v0.36.0 | Not yet | | A member can stand for a vacant seat (a membership proposal naming themselves). A member can file minutes on a patch that decides elsewhere (always members-only). The meeting-place note (`venue_note` in the rules) shows on the Governance tab and is edited with the rules. An admin can strike a record (`POST nodes/{slug}/attestations/{id}/strike`, step-up). Rules changes already carry `venue_note` through untouched |
 | Interim-admin offer (`membership.interim_offer`) | Not yet | | Accept or Decline on the governance overview: `POST nodes/{slug}/interim-offer/accept` and `/decline` |
 | Nonprofit badge (`nodes.nonprofit`) | Not yet | | Shown on the patch head; set on create, on suggest and in Edit patch |

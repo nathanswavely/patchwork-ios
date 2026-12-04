@@ -135,6 +135,10 @@ struct PatchSheet: View {
         }
         // An event edited or deleted from its page: the glimpse reads its
         // three again, if it had read them at all.
+        // A block or an unblock folds a notice in the glimpse away, or back.
+        .onChange(of: session.blockEpoch) { _, _ in
+            if glimpsesAsked { Task { await loadNoticeGlimpse() } }
+        }
         .onChange(of: session.eventRevision) { _, _ in
             guard glimpsesAsked else { return }
             Task { events = (try? await api.events(slug: patch.slug, limit: 3, from: Date()))?.items ?? [] }
@@ -523,8 +527,15 @@ struct PatchSheet: View {
                         NoticeDetailView(quilt: session.quilt, initial: notice, close: close) { Task { await loadNoticeGlimpse() } }
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(notice.title).foregroundStyle(Color.pwText).multilineTextAlignment(.leading)
-                            Text("\(notice.author) · \(Noticeboard.repliesLabel(notice))")
+                            if notice.hiddenByBlock {
+                                // No title came: the reader blocked its author.
+                                HiddenByBlockLine(name: notice.author, username: notice.authorUsername, id: nil)
+                            } else {
+                                Text(notice.title).foregroundStyle(Color.pwText).multilineTextAlignment(.leading)
+                            }
+                            // The hidden line names the author already.
+                            Text(notice.hiddenByBlock ? Noticeboard.repliesLabel(notice)
+                                 : "\(notice.author) · \(Noticeboard.repliesLabel(notice))")
                                 .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.accessibilityIdentifier("noticeChip")

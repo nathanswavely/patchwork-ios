@@ -75,11 +75,17 @@ struct ProposalComment: Decodable, Identifiable, Hashable {
     var body: String = ""
     var authorName: String? = nil
     var authorId: String? = nil
+    /// Blank for a deleted account, so there is nowhere to link.
+    var authorUsername: String? = nil
     var createdAt: String? = nil
     var updatedAt: String? = nil
     var parentId: String? = nil
     var replies: [ProposalComment]? = nil
     var reactions: [Reaction]? = nil
+    /// The reader has blocked the author: the body is withheld, and the
+    /// comment keeps its place and its replies.
+    var hiddenByBlock: Bool? = nil
+    var hidden: Bool { hiddenByBlock == true }
     var author: String {
         let name = (authorName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "Anonymous" : name

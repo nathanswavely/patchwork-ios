@@ -33,17 +33,19 @@ struct Person: Decodable, Identifiable, Hashable {
     /// What they share with a patch this reader is also in. Always empty
     /// signed out, and empty across quilts, which are always read signed out.
     var contact: [ContactItem] = []
+    /// Whether the signed-in reader has blocked them. Always false signed out.
+    var blockedByViewer: Bool = false
 
     init(id: String, username: String = "", displayName: String = "", bio: String = "", avatarUrl: String = "",
          links: [PatchLink] = [], movedTo: String = "", createdAt: String = "",
-         memberships: [PersonMembership] = [], contact: [ContactItem] = []) {
+         memberships: [PersonMembership] = [], contact: [ContactItem] = [], blockedByViewer: Bool = false) {
         self.id = id; self.username = username; self.displayName = displayName; self.bio = bio
         self.avatarUrl = avatarUrl; self.links = links; self.movedTo = movedTo; self.createdAt = createdAt
-        self.memberships = memberships; self.contact = contact
+        self.memberships = memberships; self.contact = contact; self.blockedByViewer = blockedByViewer
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, username, displayName, bio, avatarUrl, links, movedTo, createdAt, memberships, contact
+        case id, username, displayName, bio, avatarUrl, links, movedTo, createdAt, memberships, contact, blockedByViewer
     }
     /// A link is `{url, label}` with the label allowed to be empty. A row
     /// missing either is read as empty rather than taking the whole profile
@@ -59,6 +61,7 @@ struct Person: Decodable, Identifiable, Hashable {
             .map { PatchLink(url: $0.url ?? "", label: $0.label ?? "") }
         memberships = ((try? c.decodeIfPresent([PersonMembership].self, forKey: .memberships)) ?? nil) ?? []
         contact = ((try? c.decodeIfPresent([ContactItem].self, forKey: .contact)) ?? nil) ?? []
+        blockedByViewer = ((try? c.decodeIfPresent(Bool.self, forKey: .blockedByViewer)) ?? nil) ?? false
     }
 
     /// What they filled in, or the handle — the web's `display_name || username`.
@@ -249,6 +252,8 @@ struct PersonName: View {
     var font: Font = Font.pw.subheadlineSemibold
     /// The colour the name keeps where it is not a door.
     var inert: Color = .pwText
+    /// The door's identifier where it is not the usual `personDoor-…`.
+    var id: String? = nil
     let open: (String) -> Void
 
     var body: some View {
@@ -265,7 +270,7 @@ struct PersonName: View {
             .padding(.vertical, -13)
             .accessibilityLabel(name)
             .accessibilityHint("Opens their profile")
-            .accessibilityIdentifier("personDoor-\(handle)")
+            .accessibilityIdentifier(id ?? "personDoor-\(handle)")
         } else {
             Text(name).font(font).foregroundStyle(inert)
         }

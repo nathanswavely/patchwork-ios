@@ -50,6 +50,7 @@ struct NoticeDetailView: View {
     @State private var confirmingTakeDown = false
     @State private var removing: NoticeReply?
     @State private var reporting: ReportTarget?
+    @State private var blocking: BlockTarget?
     /// The author of the notice or of a reply, opened by their name.
     @State private var person: String?
     @FocusState private var typing: Bool
@@ -121,9 +122,15 @@ struct NoticeDetailView: View {
             }
         }
         .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .blockSheet($blocking, reporting: $reporting, api: api)
         .personDestination($person, quilt: quilt, close: close)
         .task { await load(); await loadReplies() }
         .refreshable { await load(); await loadReplies() }
+        // A block or an unblock: the server answers this reader's notice and
+        // replies again, hidden or whole.
+        .onChange(of: session.blockEpoch) { _, _ in
+            Task { await load(); await loadReplies() }
+        }
     }
 
     private var removingBinding: Binding<Bool> {
@@ -133,6 +140,19 @@ struct NoticeDetailView: View {
     // MARK: The notice
 
     @ViewBuilder private var article: some View {
+        if notice.hiddenByBlock {
+            // The reader blocked the author: no title, body or image came,
+            // only who wrote it. The thread under it keeps its shape.
+            Section {
+                HiddenByBlockLine(name: notice.author, username: notice.authorUsername, id: "noticeHidden") { person = $0 }
+                    .padding(.vertical, 4)
+            }
+        } else {
+            whole
+        }
+    }
+
+    @ViewBuilder private var whole: some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 if !notice.title.isEmpty {
@@ -204,10 +224,17 @@ struct NoticeDetailView: View {
     // MARK: The acts
 
     @ViewBuilder private var acts: some View {
-        let canReport = Noticeboard.canReport(authorId: notice.authorId, me: meID)
-        if mayEdit || mayManage || canReport {
+        let hidden = notice.hiddenByBlock
+        // A hidden notice keeps the room's tools for whoever holds them, and
+        // its Report with them, where the patch's queue quotes it in full
+        // (web NoticeDetail). Editing words this reader cannot see, and
+        // blocking somebody already blocked, are not offered.
+        let editable = mayEdit && !hidden
+        let canReport = Noticeboard.canReport(authorId: notice.authorId, me: meID) && (!hidden || mayManage)
+        let canBlock = Blocking.canBlock(authorId: notice.authorId, username: notice.authorUsername, hidden: hidden, me: meID)
+        if editable || mayManage || canReport || canBlock {
             Section {
-                if mayEdit {
+                if editable {
                     act("Edit", symbol: "pencil", id: "noticeEdit") { editing = true }
                 }
                 if mayManage {
@@ -220,6 +247,11 @@ struct NoticeDetailView: View {
                 if canReport {
                     act("Report", symbol: "flag", id: "noticeReport") {
                         reporting = ReportTarget(kind: .notice, id: notice.id, subject: notice.title)
+                    }
+                }
+                if canBlock {
+                    act(Blocking.trigger(notice.author), symbol: "hand.raised", id: "noticeBlock") {
+                        blocking = BlockTarget(userId: notice.authorId, name: notice.author, username: notice.authorUsername)
                     }
                 }
                 if let manageFailure { refusal(manageFailure, id: "noticeActFailure") }
@@ -283,7 +315,33 @@ struct NoticeDetailView: View {
         }
     }
 
-    private func replyCard(_ reply: NoticeReply) -> some View {
+    @ViewBuilder private func replyCard(_ reply: NoticeReply) -> some View {
+        if reply.hiddenByBlock { hiddenReply(reply) } else { wholeReply(reply) }
+    }
+
+    /// A blocked person's reply: the line, and the admin's two tools, which
+    /// stay where they are (web NoticeDetail). The reader cannot have
+    /// written it, so Remove here is only ever an admin's.
+    private func hiddenReply(_ reply: NoticeReply) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HiddenByBlockLine(name: reply.author, username: reply.authorUsername, id: nil) { person = $0 }
+            if Noticeboard.canRemove(reply, me: meID, standing: standing) {
+                HStack(spacing: 18) {
+                    smallAct("Remove", id: "replyRemove") { removing = reply }
+                    smallAct("Report", id: "replyReport") {
+                        reporting = ReportTarget(kind: .reply, id: reply.id, subject: "")
+                    }
+                    Spacer(minLength: 0)
+                }
+                .disabled(replyBusy)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("replyHidden")
+    }
+
+    private func wholeReply(_ reply: NoticeReply) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 PersonName(name: reply.author, username: reply.authorUsername) { person = $0 }
@@ -294,13 +352,20 @@ struct NoticeDetailView: View {
                 .foregroundStyle(Color.pwText)
             let canRemove = Noticeboard.canRemove(reply, me: meID, standing: standing)
             let canReport = Noticeboard.canReport(authorId: reply.authorId, me: meID)
-            if canRemove || canReport {
+            let canBlock = Blocking.canBlock(authorId: reply.authorId, username: reply.authorUsername, hidden: false, me: meID)
+            if canRemove || canReport || canBlock {
                 HStack(spacing: 18) {
                     if canRemove { smallAct("Remove", id: "replyRemove") { removing = reply } }
                     if canReport {
                         smallAct("Report", id: "replyReport") {
                             reporting = ReportTarget(kind: .reply, id: reply.id, subject: "")
                         }
+                    }
+                    if canBlock {
+                        smallAct("Block", id: "replyBlock") {
+                            blocking = BlockTarget(userId: reply.authorId, name: reply.author, username: reply.authorUsername)
+                        }
+                        .accessibilityLabel(Blocking.trigger(reply.author))
                     }
                     Spacer(minLength: 0)
                 }
