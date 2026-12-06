@@ -47,9 +47,9 @@ final class RelationshipTests: XCTestCase {
 
     func testEachActiveRoleWearsItsOwnMarkAndItsOwnExit() throws {
         let node = try patch(openPatch)
-        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.follower)), .holding(.follower))
-        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.member)), .holding(.member))
-        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.admin)), .holding(.admin))
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.follower)), .holding(.follower, beside: nil))
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.member)), .holding(.member, beside: nil))
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.admin)), .holding(.admin, beside: nil))
 
         XCTAssertEqual(MembershipRole.follower.mark, "Following")
         XCTAssertEqual(MembershipRole.member.mark, "Member")
@@ -61,8 +61,68 @@ final class RelationshipTests: XCTestCase {
     }
 
     func testAPendingRequestIsItsOwnStateWithItsOwnWayBack() throws {
-        XCTAssertEqual(Relationship.resolve(node: try patch(openPatch), standing: .pending), .requested,
+        XCTAssertEqual(Relationship.resolve(node: try patch(openPatch), standing: .pending), .requested(follow: true),
                        "A request is neither a membership nor a stranger")
+    }
+
+    // MARK: - A request or an invitation beside a follow (web v0.37.0)
+
+    func testAFollowersRequestSitsBesideTheFollow() throws {
+        let node = try patch(openPatch)
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.follower), requested: true), .holding(.follower, beside: .request),
+                       "a follower who asks goes on following, and the request is shown beside it")
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.follower), invited: true), .holding(.follower, beside: .invitation))
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.follower), requested: true, invited: true),
+                       .holding(.follower, beside: .invitation), "an invitation is answered before a request is waited on")
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.member), requested: true, invited: true), .holding(.member, beside: nil),
+                       "a member has nothing left to ask for or be asked into")
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.admin), invited: true), .holding(.admin, beside: nil))
+    }
+
+    func testARequestWithNoStandingMayFollowWhereThePatchIsPublic() throws {
+        XCTAssertEqual(Relationship.resolve(node: try patch(openPatch), standing: nil, requested: true), .requested(follow: true),
+                       "the index's word for a request is read as well as a pending row")
+        let closed = try patch(#"{"id":"p","name":"A","slug":"a","visibility":"private","membership_policy":"approval_required"}"#)
+        XCTAssertEqual(Relationship.resolve(node: closed, standing: .pending), .requested(follow: false), "a private patch is never followed")
+        XCTAssertEqual(Relationship.resolve(node: try patch(openPatch), standing: nil, requested: true, invited: true), .requested(follow: true),
+                       "a row never holds both; the request is what the index says")
+    }
+
+    func testARequestOrInvitationBesideAFollowShowsNothingWhereNothingIsShown() throws {
+        let banned = try patch(#"{"id":"p","name":"A","slug":"a","visibility":"public","is_banned":true}"#)
+        XCTAssertEqual(Relationship.resolve(node: banned, standing: .active(.follower), requested: true), .none)
+        let moved = try patch(#"{"id":"p","name":"A","slug":"a","visibility":"public","moved_to":"https://neighbor.example.org/patches/a"}"#)
+        XCTAssertEqual(Relationship.resolve(node: moved, standing: .active(.follower), invited: true), .none)
+    }
+
+    func testTheIndexSaysWhoHasAskedWhateverTheirStanding() throws {
+        let follower = try membership(#"{"id":"m","user_id":"u","node_id":"n","role":"follower","status":"active","requested":true,"requested_at":"2026-12-02T10:00:00Z","joined_at":"2026-09-01T10:00:00Z","node_slug":"a"}"#)
+        XCTAssertTrue(follower.hasRequest)
+        XCTAssertEqual(follower.standing, .active(.follower), "the standing is untouched by the request beside it")
+        XCTAssertEqual(follower.requestedAt, "2026-12-02T10:00:00Z")
+        let answered = try membership(#"{"id":"m","user_id":"u","node_id":"n","role":"follower","status":"active","requested":false,"node_slug":"a"}"#)
+        XCTAssertFalse(answered.hasRequest)
+        // An older quilt sends no `requested`: a request is a pending row.
+        let older = try membership(#"{"id":"m","user_id":"u","node_id":"n","status":"pending","node_slug":"a"}"#)
+        XCTAssertTrue(older.hasRequest)
+        XCTAssertNil(older.requested)
+        let olderFollower = try membership(#"{"id":"m","user_id":"u","node_id":"n","role":"follower","status":"active","node_slug":"a"}"#)
+        XCTAssertFalse(olderFollower.hasRequest)
+    }
+
+    func testAnInvitationNamesWhoSentItWhereItCan() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let page = try decoder.decode(InvitationPage.self, from: Data("""
+        {"items":[{"id":"i1","node_slug":"a","status":"invited","following":true,"invited_by":{"id":"u9","username":"mara","display_name":"Mara Quinn"}},
+                  {"id":"i2","node_slug":"b","status":"invited","invited_by":{"id":"","username":"mara","display_name":""}},
+                  {"id":"i3","node_slug":"c","status":"invited","invited_by":{"id":"","username":"","display_name":""}}]}
+        """.utf8))
+        XCTAssertEqual(page.items[0].following, true)
+        XCTAssertEqual(Relationship.invitedLabel(by: page.items[0].inviterName), "Mara Quinn invited you to join")
+        XCTAssertEqual(Relationship.invitedLabel(by: page.items[1].inviterName), "mara invited you to join")
+        XCTAssertEqual(Relationship.invitedLabel(by: page.items[2].inviterName), "You've been invited to join",
+                       "an invitation older than the record of its inviter names nobody")
     }
 
     // MARK: - What a stranger is offered

@@ -35,6 +35,9 @@ struct ProposalFormSheet: View {
     var seats: [GovernanceSeat] = []
     var nextContestOpens: String? = nil
     let isPatchAdmin: Bool
+    /// The person a removal opened from their row in the members list is
+    /// about: the form opens as a removal naming them.
+    var removalTarget: String? = nil
     /// The proposal as the server made it.
     let onDone: (Proposal) -> Void
 
@@ -46,16 +49,24 @@ struct ProposalFormSheet: View {
     /// The roster a nomination picks from, read once the type is chosen.
     @State private var members: [PatchMember]?
     @State private var nudge = ScrollNudge()
+    /// The title a removal last suggested, so one the reader wrote is kept.
+    @State private var suggestedTitle = ""
 
     init(slug: String, rules: GovernanceRules?, seats: [GovernanceSeat] = [], nextContestOpens: String? = nil,
-         isPatchAdmin: Bool, onDone: @escaping (Proposal) -> Void) {
+         isPatchAdmin: Bool, removalTarget: String? = nil, onDone: @escaping (Proposal) -> Void) {
         self.slug = slug
         self.rules = rules
         self.seats = seats
         self.nextContestOpens = nextContestOpens
         self.isPatchAdmin = isPatchAdmin
+        self.removalTarget = removalTarget
         self.onDone = onDone
-        _draft = State(initialValue: ProposalDraft(durationHours: ProposalPosting.defaultDuration(rules)))
+        var draft = ProposalDraft(durationHours: ProposalPosting.defaultDuration(rules))
+        if let removalTarget, PatchAdmin.removalByVote(rules) {
+            draft.kind = .removal
+            draft.removalTargetID = removalTarget
+        }
+        _draft = State(initialValue: draft)
     }
 
     private var chooses: Bool { ProposalPosting.adminChooses(rules, isPatchAdmin: isPatchAdmin) }
@@ -64,6 +75,12 @@ struct ProposalFormSheet: View {
     }
     private var heading: String { chooses ? "New change" : "New proposal" }
     private var mayNominate: Bool { ProposalPosting.mayNominate(rules: rules, seats: seats, isPatchAdmin: isPatchAdmin) }
+    /// Any member or admin may propose a removal where the members vote on
+    /// one; the form is only ever opened by a member or an admin.
+    private var mayRemove: Bool { PatchAdmin.removalByVote(rules) }
+    /// A ban an admin places at once runs a vote of the server's own length,
+    /// so there is no window to choose and no sentence about choosing one.
+    private var interim: Bool { draft.kind == .removal && draft.interimBan && isPatchAdmin }
     private var ready: Bool { !busy && ProposalPosting.problem(draft) == nil }
     private var ai: AIDisclosure { session.aiDisclosure }
 
@@ -78,7 +95,7 @@ struct ProposalFormSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityIdentifier("proposalFormHeading")
-                            if let note = ProposalPosting.outcomeNote(outcome) {
+                            if !interim, let note = ProposalPosting.outcomeNote(outcome) {
                                 Text(note)
                                     .font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -100,13 +117,14 @@ struct ProposalFormSheet: View {
                         }
                         typeField
                         if draft.kind == .membership && mayNominate { nomineeField }
+                        if draft.kind == .removal && mayRemove { removalField }
                         if let note = ProposalPosting.councilNote(rules: rules, seats: seats, isPatchAdmin: isPatchAdmin, nextContestOpens: nextContestOpens) {
                             Text(note).font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityIdentifier("proposalCouncilNote")
                         }
                         if chooses { decisionField }
-                        if ProposalPosting.asksDuration(outcome) { durationField }
+                        if ProposalPosting.asksDuration(outcome) && !interim { durationField }
                         WebsiteOnlyNote(text: ProposalPosting.documentsNote)
                             .fixedSize(horizontal: false, vertical: true)
                         if ai.asks {
@@ -152,7 +170,7 @@ struct ProposalFormSheet: View {
         field("Type") {
             VStack(alignment: .leading, spacing: 8) {
                 Picker("Type", selection: $draft.kind) {
-                    ForEach(ProposalPosting.kinds(mayNominate: mayNominate)) { Text($0.label).tag($0) }
+                    ForEach(ProposalPosting.kinds(mayNominate: mayNominate, mayRemove: mayRemove)) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("proposalType")
@@ -199,6 +217,80 @@ struct ProposalFormSheet: View {
     private func loadMembers() async {
         guard members == nil else { return }
         members = (try? await session.api.electionMembers(slug: slug)) ?? []
+    }
+
+    /// A removal: who, remove or ban, for how long, and — for an admin —
+    /// whether to ban them now while the members vote.
+    private var removalField: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            field("Who", required: true) {
+                Group {
+                    if let members {
+                        HStack {
+                            Picker("Who", selection: $draft.removalTargetID) {
+                                Text("Choose a member").tag("")
+                                ForEach(ProposalPosting.removable(members, me: session.me?.id), id: \.id) { Text($0.name).tag($0.id) }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .tint(Color.pwText)
+                            .accessibilityIdentifier("removalTarget")
+                            Spacer(minLength: 0)
+                        }
+                        .fieldStyle()
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .task { await loadMembers() }
+            }
+            Picker("Remove or ban", selection: $draft.removalKind) {
+                ForEach(ProposalPosting.RemovalKind.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityLabel("Remove or ban")
+            .accessibilityIdentifier("removalKind")
+            if draft.removalKind == .ban && !interim {
+                field("Days") {
+                    TextField("No end", text: $draft.banDays)
+                        .keyboardType(.numberPad)
+                        .fieldStyle()
+                        .accessibilityIdentifier("removalBanDays")
+                }
+            }
+            Text(ProposalPosting.removalHint(draft.removalKind))
+                .font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("removalHint")
+            if isPatchAdmin {
+                Toggle(isOn: $draft.interimBan) {
+                    Text(ProposalPosting.interimLabel).font(Font.pw.body).foregroundStyle(Color.pwText)
+                }
+                .tint(Color.pwAccent)
+                .accessibilityIdentifier("removalInterim")
+                if draft.interimBan {
+                    Text(ProposalPosting.interimNote)
+                        .font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("removalInterimNote")
+                }
+            }
+        }
+        .onChange(of: draft.removalTargetID) { _, _ in suggestTitle() }
+        .onChange(of: draft.removalKind) { _, _ in suggestTitle() }
+        .onChange(of: members) { _, _ in suggestTitle() }
+        .onAppear { suggestTitle() }
+    }
+
+    /// "Remove Hana Sato", once a person is chosen, while the title is empty
+    /// or still the one suggested last (the web's rule).
+    private func suggestTitle() {
+        guard draft.kind == .removal,
+              let person = members?.first(where: { $0.userId == draft.removalTargetID && !draft.removalTargetID.isEmpty }) else { return }
+        let suggested = ProposalPosting.removalTitle(draft.removalKind, name: person.name)
+        guard draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.title == suggestedTitle else { return }
+        draft.title = suggested
+        suggestedTitle = suggested
     }
 
     private var decisionField: some View {
@@ -254,6 +346,8 @@ struct ProposalFormSheet: View {
             defer { busy = false }
             do {
                 let made = try await session.api.propose(slug: slug, body: body)
+                // A ban placed while the vote runs changes who is banned.
+                if body.interimBan == true { session.adminChanged() }
                 onDone(made)
                 dismiss()
             } catch APIError.unauthenticated {

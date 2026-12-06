@@ -76,7 +76,7 @@ struct Dashboard: View {
                     group("Managing", rows: sections.managing)
                     group("Member of", rows: sections.member)
                     group("Following", rows: sections.following)
-                    group("Requested", rows: sections.requested)
+                    group("Requested", rows: sections.requested, withdrawable: true)
                 }
                 QuiltInfoFooter().padding(.top, 8)
             }
@@ -266,7 +266,9 @@ struct Dashboard: View {
 
     // MARK: The four groups
 
-    @ViewBuilder private func group(_ title: String, rows: [Membership]) -> some View {
+    /// `withdrawable` is the Requested group's: a follower who has asked is
+    /// under Following too, and Withdraw belongs beside the request alone.
+    @ViewBuilder private func group(_ title: String, rows: [Membership], withdrawable: Bool = false) -> some View {
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 heading(title)
@@ -276,7 +278,7 @@ struct Dashboard: View {
                     // be a button inside a button.
                     VStack(alignment: .leading, spacing: 6) {
                         patchRow(row)
-                        if row.standing == .pending {
+                        if withdrawable {
                             Button { Task { _ = try? await session.withdraw(row.slug) } } label: {
                                 Text("Withdraw request").font(Font.pw.subheadline)
                             }
@@ -464,20 +466,23 @@ enum DashboardGrouping {
         var isEmpty: Bool { managing.isEmpty && member.isEmpty && following.isEmpty && requested.isEmpty }
     }
 
-    /// Active rows by the role they hold, pending rows on their own. A row
-    /// that is neither active nor pending is not served and is not drawn.
-    /// Each list reads A to Z, because a dashboard is a place to find a patch
-    /// again rather than a feed.
+    /// Active rows by the role they hold, and every open request under
+    /// Requested — a follower who has asked in both, as on the web, because
+    /// the request sits beside the follow. A row that is neither active nor
+    /// pending is not served and is not drawn. Each list reads A to Z,
+    /// because a dashboard is a place to find a patch again rather than a
+    /// feed.
     static func group(_ rows: [Membership]) -> Sections {
         var sections = Sections()
         for row in rows {
-            switch row.standing {
+            guard let standing = row.standing else { continue }
+            switch standing {
             case .active(.admin): sections.managing.append(row)
             case .active(.member): sections.member.append(row)
             case .active(.follower): sections.following.append(row)
-            case .pending: sections.requested.append(row)
-            case nil: continue
+            case .pending: break
             }
+            if standing == .pending || row.hasRequest { sections.requested.append(row) }
         }
         func byName(_ list: [Membership]) -> [Membership] {
             list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

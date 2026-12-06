@@ -124,6 +124,7 @@
 		D73FE866F89C7232A0351766 /* PatchMembers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F1AEA837177256C32A178DA /* PatchMembers.swift */; };
 		D748BF9FE2C2AA498A8A6869 /* Governance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DB8A31C29B980808DBF9782 /* Governance.swift */; };
 		DA281D0007DF9FA70064567D /* NotificationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 121842240BEC538B2CACEED3 /* NotificationPreferences.swift */; };
+		DED53BBF0F2F6F05B3252C8B /* MembershipV037Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A93A7F4161F9D4133FE2F81 /* MembershipV037Tests.swift */; };
 		DEF113A2D4B497DB90AACC40 /* SignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A5FE49A81232BB37D460D07 /* SignIn.swift */; };
 		E184457FE196CE187B2F54C4 /* ProposalPostingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57BBED3160F36AF651399B64 /* ProposalPostingTests.swift */; };
 		E289CD777DFAFF56F8D5B883 /* PatchAdminTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EA009766DAC088A1ACA5EA8 /* PatchAdminTests.swift */; };
@@ -237,6 +238,7 @@
 		838D4EFFB96BEC0FDDF04E3A /* EventPosting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventPosting.swift; sourceTree = "<group>"; };
 		847795142BE939E0A07658F4 /* GovernanceAuthoringFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GovernanceAuthoringFlowTests.swift; sourceTree = "<group>"; };
 		878B63CB608B320A44B48922 /* QuiltKeep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltKeep.swift; sourceTree = "<group>"; };
+		8A93A7F4161F9D4133FE2F81 /* MembershipV037Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MembershipV037Tests.swift; sourceTree = "<group>"; };
 		8B426E85FB2C93CDFF848BF1 /* PatchAdminFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchAdminFlowTests.swift; sourceTree = "<group>"; };
 		8B63D84A048798D7CEB8109A /* RemotePatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePatch.swift; sourceTree = "<group>"; };
 		8C2FD14933E1B20477E4E85E /* Claiming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Claiming.swift; sourceTree = "<group>"; };
@@ -317,6 +319,7 @@
 				847795142BE939E0A07658F4 /* GovernanceAuthoringFlowTests.swift */,
 				82C8B28434034C4CB0F843D2 /* GovernanceFlowTests.swift */,
 				587985D49DFB8795E6ACE153 /* LinkFlowTests.swift */,
+				8A93A7F4161F9D4133FE2F81 /* MembershipV037Tests.swift */,
 				770179CED65BEF6BCBBF53DF /* NoticeboardFlowTests.swift */,
 				8B426E85FB2C93CDFF848BF1 /* PatchAdminFlowTests.swift */,
 				6160A019BB9243EBE3DFF875 /* PatchSettingsFlowTests.swift */,
@@ -755,6 +758,7 @@
 				84665802AF6BC0A1ED642DD8 /* GovernanceAuthoringFlowTests.swift in Sources */,
 				21CD31BA85978397F79F6603 /* GovernanceFlowTests.swift in Sources */,
 				FC79E541FCD24B6AD55A0BF7 /* LinkFlowTests.swift in Sources */,
+				DED53BBF0F2F6F05B3252C8B /* MembershipV037Tests.swift in Sources */,
 				93813F222FEC1F017CE110D7 /* NoticeboardFlowTests.swift in Sources */,
 				861A005D76CD20C1C199DF2E /* PatchAdminFlowTests.swift in Sources */,
 				C1E32F3F90210261EAAE3915 /* PatchSettingsFlowTests.swift in Sources */,

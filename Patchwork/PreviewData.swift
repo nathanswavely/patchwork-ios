@@ -291,8 +291,24 @@ enum PreviewData {
         if governanceMember { rows["common-thread"] = (role: "member", status: "active") }
         if governanceAdmin { rows[adminSlug] = (role: "admin", status: "active") }
         if nominatorLaunch { rows[marketSlug] = (role: "admin", status: "active") }
+        // A follower who has asked to join stays an active follower and
+        // carries the request beside it (web v0.37.0).
+        if requestedLaunch { rows["common-thread"] = (role: "follower", status: "active") }
+        // A follower the Food Share's admins have asked in.
+        if invitedFollowerLaunch { rows[invitingSlug] = (role: "follower", status: "active") }
         return rows
     }
+    /// The patches whose row carries an open request beside its standing:
+    /// `requested_at` on the server's row. A pending row is a request on its
+    /// own and is not listed here; a follower who asks is.
+    private static var requested: Set<String> = signedIn ? freshRequested : []
+    private static var freshRequested: Set<String> { requestedLaunch ? ["common-thread"] : [] }
+    /// `--preview-requested`: the reader follows Common Thread, which
+    /// approves its members, and has asked to join it.
+    private static let requestedLaunch = ProcessInfo.processInfo.arguments.contains("--preview-requested")
+    /// `--preview-invited-follower`: the reader follows the Food Share and
+    /// its admins have invited them in.
+    private static let invitedFollowerLaunch = ProcessInfo.processInfo.arguments.contains("--preview-invited-follower")
     /// The extra a `--preview-admin` launch makes the reader an admin of: the
     /// Film Club, whose admins decide its proposals.
     static let adminSlug = "extra-7"
@@ -325,7 +341,7 @@ enum PreviewData {
     /// rows in `held`: an invited row is not membership anywhere, and
     /// `me/nodes` does not serve it.
     private static var invited: Set<String> = []
-    private static var freshInvited: Set<String> { invitedLaunch ? [invitingSlug] : [] }
+    private static var freshInvited: Set<String> { invitedLaunch || invitedFollowerLaunch ? [invitingSlug] : [] }
     private static func patchName(_ slug: String) -> String {
         guard let index = Int(slug.dropFirst("extra-".count)), extraNames.indices.contains(index) else { return slug }
         return (nodeEdits[slug]?["name"] as? String) ?? extraNames[index]
@@ -337,6 +353,7 @@ enum PreviewData {
         signedIn = false
         account = sampleAccount
         held = [:]
+        requested = []
         invited = []
         notifications = []
         stepUpOpen = false
@@ -345,6 +362,7 @@ enum PreviewData {
     private static func startSession() {
         signedIn = true
         held = freshHeld
+        requested = freshRequested
         invited = freshInvited
         claims = freshClaims
         notifications = Self.freshNotifications
@@ -657,12 +675,15 @@ enum PreviewData {
 
     /// `GET me/nodes`. Active and pending rows only, and a pending row carries
     /// no role — the server's own rule, kept here so the client is checked
-    /// against it rather than against a convenience.
+    /// against it rather than against a convenience. `requested` is every
+    /// open request, a pending row's and a follower's, with when it was made.
     private static var myNodes: String {
         let rows = holdable.compactMap { patch -> String? in
             guard let row = held[patch.slug] else { return nil }
             let role = row.status == "active" ? ",\"role\":\"\(row.role)\"" : ""
-            return "{\"id\":\"membership-\(patch.slug)\",\"user_id\":\"demo-user\",\"node_id\":\"\(patch.id)\"\(role)," +
+            let asked = row.status == "pending" || requested.contains(patch.slug)
+            let request = ",\"requested\":\(asked)" + (asked ? ",\"requested_at\":\"\(stamp(minutesAgo: 3 * 24 * 60))\"" : "")
+            return "{\"id\":\"membership-\(patch.slug)\",\"user_id\":\"demo-user\",\"node_id\":\"\(patch.id)\"\(role)\(request)," +
                 "\"status\":\"\(row.status)\",\"visible\":\(!hiddenMemberships.contains(patch.slug)),\"joined_at\":\"2026-09-01T10:00:00Z\"," +
                 "\"node_name\":\"\(patch.name)\",\"node_slug\":\"\(patch.slug)\",\"node_description\":\"\(patch.blurb)\"," +
                 "\"node_visibility\":\"\(patch.visibility)\",\"membership_policy\":\"\(patch.policy)\",\"node_status\":\"active\"," +
@@ -711,26 +732,58 @@ enum PreviewData {
         case "join":
             if (fields["role"] as? String) == "follower" {
                 guard patch.visibility == "public" else { throw APIError.message("can only follow public patches", status: 403) }
+                // Somebody who asked may follow while they wait: the row
+                // becomes an active follower and keeps the request.
+                if held[slug]?.status == "pending" {
+                    held[slug] = (role: "follower", status: "active")
+                    requested.insert(slug)
+                    return "{\"status\":\"active\",\"membership_id\":\"membership-\(slug)\"}"
+                }
                 guard held[slug] == nil else { throw APIError.message("already following", status: 409) }
                 held[slug] = (role: "follower", status: "active")
                 return "{\"status\":\"active\",\"membership_id\":\"membership-\(slug)\"}"
             }
-            guard held[slug]?.status != "pending" else { throw APIError.message("a request is already pending", status: 409) }
+            guard held[slug]?.status != "pending", !requested.contains(slug) else {
+                throw APIError.message("membership request already pending", status: 409)
+            }
             guard held[slug]?.role == nil || held[slug]?.role == "follower" else { throw APIError.message("already a member", status: 409) }
-            // `approval_required` asks; `open` admits. A follower who joins is
-            // upgraded in place rather than doubled.
+            // An invitation answers a join: asking when invited accepts.
+            if invited.contains(slug) {
+                invited.remove(slug)
+                held[slug] = (role: "member", status: "active")
+                return "{\"status\":\"active\",\"membership_id\":\"membership-\(slug)\"}"
+            }
+            // `approval_required` asks; `open` admits. A follower who asks
+            // keeps following, with the request beside the follow; a
+            // follower who joins an open patch is upgraded in place.
             let status = patch.policy == "approval_required" ? "pending" : "active"
-            held[slug] = (role: "member", status: status)
+            if status == "pending" && held[slug]?.role == "follower" {
+                requested.insert(slug)
+            } else {
+                held[slug] = (role: "member", status: status)
+            }
             return "{\"status\":\"\(status)\",\"membership_id\":\"membership-\(slug)\"}"
         case "leave":
             guard held[slug]?.status == "active" else { throw APIError.message("not a member", status: 400) }
+            // A follower's open request, or open invitation, outlives the
+            // follow: the row falls back to the shape each has without one.
+            if held[slug]?.role == "follower" && requested.contains(slug) {
+                requested.remove(slug)
+                held[slug] = (role: "member", status: "pending")
+                return #"{"status":"ok"}"#
+            }
             held[slug] = nil
             // A membership that ends takes its contact shares with it
             // (`DropContactSharesFor`): rejoining discloses nothing on its own.
             contactShares[slug] = nil
             return #"{"status":"ok"}"#
         case "withdraw":
-            guard held[slug]?.status == "pending" else { throw APIError.message("no pending request", status: 400) }
+            // Only the request goes: a follower stays a follower.
+            if requested.contains(slug) {
+                requested.remove(slug)
+                return #"{"status":"ok"}"#
+            }
+            guard held[slug]?.status == "pending" else { throw APIError.message("no membership request to withdraw", status: 400) }
             held[slug] = nil
             return #"{"status":"ok"}"#
         default:
@@ -1200,7 +1253,9 @@ enum PreviewData {
         }
         guard invited.contains(slug) else { throw APIError.message("no invitation to answer", status: 400) }
         invited.remove(slug)
+        // Declining leaves a follower following.
         if parts[3] == "decline" { return #"{"status":"declined"}"# }
+        requested.remove(slug)
         held[slug] = (role: "member", status: "active")
         return "{\"status\":\"active\",\"membership_id\":\"membership-\(slug)\"}"
     }
@@ -1481,8 +1536,14 @@ enum PreviewData {
         /// leaves a voted change applied a day after it was raised.
         var declinedBy = ""
         var appliedMinutesAgo: Int?
-        /// The member a nomination is about, by name.
+        /// The member a nomination or a removal is about, by name and id.
         var targetName = ""
+        var targetId = ""
+        /// A removal: `remove` or `ban`, the days of a ban that ends, and
+        /// whether an admin banned them while the vote runs.
+        var removal = ""
+        var banDays = 0
+        var interimBan = false
         /// An amendment's document (its filename) and the text it proposes.
         var targetDoc = ""
         var proposedBody = ""
@@ -1636,8 +1697,15 @@ enum PreviewData {
         var fields = listFields(p)
         let reader = signedIn ? me : ""
         let open = p.status == "open" && p.state == "voting"
-        fields["target_user_id"] = ""
+        fields["target_user_id"] = p.targetId
         fields["target_user_name"] = p.targetName
+        if p.removal.isEmpty {
+            fields["removal"] = NSNull()
+        } else {
+            var removal: [String: Any] = ["kind": p.removal, "interim_ban": p.interimBan]
+            if p.banDays > 0 { removal["ban_days"] = p.banDays }
+            fields["removal"] = removal
+        }
         fields["seats_contested"] = p.seats
         fields["nominations_close_at"] = p.isElection ? (instant(minutesFromNow: p.nominationsCloseInMinutes) as? String ?? "") : ""
         fields["election_phase"] = p.isElection ? (open ? p.phase : "closed") : ""
@@ -1697,7 +1765,9 @@ enum PreviewData {
     /// A list row: no viewer fields and no election's slate, as the list sends.
     private static func listFields(_ p: FixtureProposal) -> [String: Any] {
         let counted = p.ballots.filter(\.counted)
-        return [
+        // A removal says which in a word on the list (`omitempty`).
+        let fields: [String: Any] = p.removal.isEmpty ? [:] : ["removal": p.removal]
+        return fields.merging([
             "id": p.id, "node_id": p.nodeId, "author_id": p.authorId, "title": p.title, "body": p.body,
             "status": p.status, "state": p.state, "proposal_type": p.type, "duration_hours": 168,
             "voting_ends_at": instant(minutesFromNow: p.endsInMinutes),
@@ -1707,7 +1777,7 @@ enum PreviewData {
             "reject_count": counted.filter { $0.value == "reject" }.count,
             "abstain_count": counted.filter { $0.value == "abstain" }.count,
             "ai_use": p.aiUse.map { $0 as Any } ?? NSNull(),
-        ]
+        ]) { kept, _ in kept }
     }
 
     /// `GET nodes/{slug}/proposals`, filtered the server's way and newest first.
@@ -2013,15 +2083,92 @@ enum PreviewData {
         ("u-cleo", "Cleo Marsh", "cleo", "member"),
         ("u-dot", "Dot Reyes", "dot", "follower"),
     ]
-    private static var marketMembers: String {
+    /// Who is banned from Market Friends, by user id, with the removal vote
+    /// each ban belongs to ("" for a ban an admin placed directly).
+    private static var marketBans: [String: String] = [:]
+
+    /// `GET nodes/{marketSlug}/members`, by status: nobody waiting, the
+    /// banned with the vote that holds them, and otherwise the members and
+    /// admins (or, asked for by name, the followers) nobody has banned.
+    private static func marketMembers(_ query: [URLQueryItem]) -> String {
+        let value = { (name: String) in query.first { $0.name == name }?.value ?? "" }
+        let status = value("status")
+        let admin = role(marketSlug) == "admin"
         var rows: [[String: Any]] = []
-        if let mine = held[marketSlug] {
+        if status == "pending" && admin {
+            return serialize(["items": rows, "next_cursor": "", "member_count": 0, "follower_count": 0, "public_member_list": "everyone"])
+        }
+        if status == "banned" && admin {
+            for (index, row) in marketRoster.enumerated() where marketBans[row.id] != nil {
+                var item: [String: Any] = ["id": "ch0\(index + 1)", "user_id": row.id, "role": row.role, "status": "banned",
+                                           "username": row.username, "display_name": row.name]
+                if let proposal = marketBans[row.id], !proposal.isEmpty { item["interim_proposal_id"] = proposal }
+                rows.append(item)
+            }
+            let followers = rows.filter { $0["role"] as? String == "follower" }.count
+            return serialize(["items": rows, "next_cursor": "", "member_count": rows.count - followers,
+                              "follower_count": followers, "public_member_list": "everyone"])
+        }
+        let followersAsked = value("role") == "follower"
+        if !followersAsked, let mine = held[marketSlug] {
             rows.append(["id": "ch00", "user_id": me, "role": mine.role, "username": "samplereader", "display_name": myName])
         }
-        rows += marketRoster.filter { $0.role != "follower" }.enumerated().map { index, row in
+        let standing = marketRoster.enumerated().filter { marketBans[$0.element.id] == nil }
+        rows += standing.filter { followersAsked ? $0.element.role == "follower" : $0.element.role != "follower" }.map { index, row in
             ["id": "ch0\(index + 1)", "user_id": row.id, "role": row.role, "username": row.username, "display_name": row.name]
         }
-        return serialize(["items": rows, "next_cursor": "", "member_count": rows.count, "follower_count": 1, "public_member_list": "everyone"])
+        let members = standing.filter { $0.element.role != "follower" }.count + (held[marketSlug] == nil ? 0 : 1)
+        let followers = standing.filter { $0.element.role == "follower" }.count
+        var payload: [String: Any] = ["items": rows, "next_cursor": "", "member_count": members, "follower_count": followers,
+                                      "public_member_list": "everyone"]
+        if admin { payload["invited"] = [] as [Any] }
+        return serialize(payload)
+    }
+
+    /// `UpdateMember` on Market Friends, which votes: removing or banning a
+    /// member or an admin is refused with the vote's sentence, a follower can
+    /// only be banned, and lifting a ban placed while a vote runs puts them
+    /// back as they were.
+    private static func marketMemberWrite(userId: String, fields: [String: Any]) throws -> String {
+        guard role(marketSlug) == "admin" else { throw APIError.message("insufficient permissions", status: 403) }
+        guard let row = marketRoster.first(where: { $0.id == userId }) ?? (userId == me ? (me, myName, "samplereader", "admin") : nil) else {
+            throw APIError.message("membership not found", status: 404)
+        }
+        guard let status = fields["status"] as? String else { throw APIError.message("membership not found", status: 404) }
+        switch status {
+        case "removed", "banned":
+            guard marketBans[userId] == nil else { throw APIError.message("can only remove or ban somebody active in this patch", status: 400) }
+            guard userId != me else { throw APIError.message("you can't remove yourself; leave the patch instead", status: 400) }
+            if status == "removed" && row.role == "follower" {
+                throw APIError.message("a follower can follow again at once, so a follower can only be banned", status: 400)
+            }
+            if row.role != "follower" { throw APIError.message(removalByVoteDenial, status: 409) }
+            marketBans[userId] = ""
+        case "left":
+            guard marketBans[userId] != nil else { throw APIError.message("can only reject pending or reinstate banned members", status: 400) }
+            marketBans[userId] = nil
+        default:
+            throw APIError.message("invalid status value", status: 400)
+        }
+        return serialize(["id": userId, "user_id": userId, "node_id": marketSlug, "status": marketBans[userId] == nil ? "active" : "banned"])
+    }
+
+    /// `validateRemoval`, in its order and words, over Market Friends.
+    private static func removalProblem(slug: String, target: String, removal: String, banDays: Int, interim: Bool) -> (String, Int)? {
+        guard removal == "remove" || removal == "ban" else { return ("removal must be remove or ban", 400) }
+        if banDays < 0 || banDays > 3650 { return ("ban_days must be between 1 and 3650, or left out for a ban with no end", 400) }
+        if banDays > 0 && removal != "ban" { return ("ban_days applies only to a removal that bans", 400) }
+        guard removalByVote(slug) else { return ("this patch's admin removes members directly; there is no vote to hold", 409) }
+        if target == me { return ("you can't remove yourself; leave the patch instead", 400) }
+        let row = slug == marketSlug ? marketRoster.first { $0.id == target && marketBans[$0.id] == nil } : nil
+        guard let row, row.role == "member" || row.role == "admin" else {
+            return ("a removal is about an active member of this patch; an admin bans a follower directly", 409)
+        }
+        if interim && role(slug) != "admin" { return ("only an admin of this patch can ban somebody while the vote runs", 403) }
+        if proposals.contains(where: { $0.slug == slug && $0.targetId == target && !$0.removal.isEmpty && $0.status == "open" }) {
+            return ("a vote on removing them is already open", 409)
+        }
+        return nil
     }
 
     /// `validateNomination`, in its order and words, over the fixture rules
@@ -2262,16 +2409,34 @@ enum PreviewData {
         if !target.isEmpty && type != "membership" {
             throw APIError.message("a proposal about a person must be of type membership", status: 400)
         }
+        // A removal is the other proposal about a person, told apart by
+        // `removal` and checked as what it is (`validateRemoval`).
+        let removal = (fields["removal"] as? String) ?? ""
+        let banDays = (fields["ban_days"] as? Int) ?? 0
+        let interim = (fields["interim_ban"] as? Bool) ?? false
+        if removal.isEmpty && (banDays != 0 || interim) {
+            throw APIError.message("ban_days and interim_ban belong to a removal proposal", status: 400)
+        }
+        if !removal.isEmpty {
+            guard type == "membership", !target.isEmpty else {
+                throw APIError.message("a removal is a membership proposal naming the person it is about", status: 400)
+            }
+            if let (problem, status) = removalProblem(slug: slug, target: target, removal: removal, banDays: banDays, interim: interim) {
+                throw APIError.message(problem, status: status)
+            }
+        }
         if type == "membership" && target.isEmpty {
             throw APIError.message("a membership proposal has to name the person it is about", status: 400)
         }
-        if !target.isEmpty, let problem = nominationProblem(slug: slug, nominee: target) {
+        if removal.isEmpty, !target.isEmpty, let problem = nominationProblem(slug: slug, nominee: target) {
             throw APIError.message(problem, status: 409)
         }
         let targetDoc = (fields["target_doc"] as? String) ?? ""
         let rules = fixtureRules[slug] ?? FixtureRules()
         var hours = (fields["duration_hours"] as? Int) ?? 0
         if hours <= 0 { hours = rules.hours > 0 ? rules.hours : 72 }
+        // The vote behind a ban placed while it runs is the short one.
+        if interim { hours = 48 }
         let isAdmin = role(slug) == "admin"
         let putToVote = (fields["put_to_vote"] as? Bool) ?? false
         let adminDecides = rules.method == "admin"
@@ -2294,15 +2459,18 @@ enum PreviewData {
             eligible: rules.eligible, quorum: rules.quorum, method: rules.method,
             advisory: adminDecides && isAdmin && putToVote,
             targetName: marketRoster.first { $0.id == target }?.name ?? "",
+            targetId: target, removal: removal, banDays: banDays, interimBan: interim,
             targetDoc: type == "amendment" ? targetDoc : "",
             proposedBody: type == "amendment" ? ((fields["proposed_body"] as? String) ?? "") : "",
             proposedTitle: type == "amendment" ? ((fields["proposed_title"] as? String) ?? "") : "",
             aiUse: fields["ai_use"] as? String)
         if state == "in_effect" { applyAmendment(p, by: myName, message: (fields["change_summary"] as? String) ?? title) }
         proposals.append(p)
+        if interim { marketBans[target] = p.id }
         var answer = listFields(p)
         answer["duration_hours"] = hours
         answer.removeValue(forKey: "author_name")
+        if !target.isEmpty { answer["target_user_name"] = p.targetName }
         return serialize(answer)
     }
 
@@ -2857,8 +3025,13 @@ enum PreviewData {
             guard signedIn else { throw APIError.unauthenticated }
             let items = invited.sorted().map { slug -> [String: Any] in
                 let facts = patchFacts(slug)
-                return ["id": "invite-\(slug)", "node_id": facts.id, "node_slug": slug, "node_name": facts.name,
-                        "status": "invited", "invited_at": stamp(minutesAgo: 1)]
+                var item: [String: Any] = ["id": "invite-\(slug)", "node_id": facts.id, "node_slug": slug, "node_name": facts.name,
+                                           "status": "invited", "invited_at": stamp(minutesAgo: 1),
+                                           "following": held[slug]?.role == "follower" && held[slug]?.status == "active"]
+                // Who sent it. The plain `--preview-invited` launch keeps an
+                // invitation older than the record of its inviter.
+                if invitedFollowerLaunch { item["invited_by"] = ["id": "u-mara", "username": "mara", "display_name": "Mara Quinn"] }
+                return item
             }
             return serialize(["items": items])
         case "users/me/claims":
@@ -2999,8 +3172,10 @@ enum PreviewData {
     // MARK: Patch admin
 
     /// The Film Club's membership, which a `--preview-admin` launch keeps:
-    /// two members and a second admin, three requests waiting (two with a
-    /// note), one invitation out, one person removed and one follower. The
+    /// two members and a second admin, four requests waiting (two with a
+    /// note, and one from a follower, beside her follow), one invitation
+    /// out, two people banned (one until a day next month) and two
+    /// followers. The
     /// reader's own admin row is added from `held`, so the club's roster and
     /// the membership index never disagree. Every write below mutates this,
     /// and is decided by the server's rule in its order and its words.
@@ -3013,6 +3188,14 @@ enum PreviewData {
         var status: String
         var minutesAgo: Int
         var message = ""
+        /// An open request beside an active follow (`requested_at`).
+        var requested = false
+        /// An open invitation beside an active follow (`invited_at`).
+        var invitedBeside = false
+        /// When a ban ends, in days from now; nil is no end.
+        var bannedForDays: Int? = nil
+        /// The removal vote a ban placed while it runs belongs to.
+        var interimProposal = ""
     }
     private static var freshClubRoster: [ClubRow] {
         [
@@ -3027,6 +3210,10 @@ enum PreviewData {
             ClubRow(id: "fc07", userId: "u-bea", username: "bea", name: "Bea Cole", role: "member", status: "pending", minutesAgo: 30),
             ClubRow(id: "fc08", userId: "u-ivy", username: "ivy", name: "Ivy Chen", role: "member", status: "invited", minutesAgo: 3 * 24 * 60),
             ClubRow(id: "fc09", userId: "u-rue", username: "rue", name: "Rue Bianchi", role: "follower", status: "active", minutesAgo: 10 * 24 * 60),
+            ClubRow(id: "fc10", userId: "u-sol", username: "sol", name: "Sol Ortiz", role: "follower", status: "active", minutesAgo: 15 * 24 * 60,
+                    requested: true),
+            ClubRow(id: "fc11", userId: "u-kit", username: "kit", name: "Kit Laine", role: "member", status: "banned", minutesAgo: 6 * 24 * 60,
+                    bannedForDays: 20),
         ]
     }
     private static var clubRoster: [ClubRow] = freshClubRoster
@@ -3053,6 +3240,8 @@ enum PreviewData {
             "joined_at": stamp(minutesAgo: row.minutesAgo), "username": row.username, "display_name": row.name, "avatar_url": "",
         ]
         if message && !row.message.isEmpty { object["join_message"] = row.message }
+        if row.status == "banned", let days = row.bannedForDays { object["banned_until"] = stamp(minutesAgo: -days * 24 * 60) }
+        if row.status == "banned", !row.interimProposal.isEmpty { object["interim_proposal_id"] = row.interimProposal }
         return object
     }
 
@@ -3067,18 +3256,27 @@ enum PreviewData {
         var status = value("status")
         if !["pending", "banned"].contains(status) || !admin { status = "active" }
         let followers = value("role") == "follower"
-        let listed = clubRows.filter { $0.status == status && (followers ? $0.role == "follower" : $0.role != "follower") }
+        // The queue is every open request, whichever shape it has: a
+        // follower asking keeps an active follower row. Its length is
+        // `member_count`, and the role filter does not apply to it.
+        let openRequest = { (row: ClubRow) in row.status == "pending" || (row.status == "active" && row.requested) }
+        // The banned listing holds every role: a banned follower is lifted
+        // there too.
+        let listed = status == "pending"
+            ? clubRows.filter(openRequest)
+            : clubRows.filter { $0.status == status && (followers ? $0.role == "follower" : (status == "banned" || $0.role != "follower")) }
         let (rows, next) = page(listed, id: \.id, query: query)
         let all = clubRows.filter { $0.status == status }
         var payload: [String: Any] = [
             "items": rows.map { clubJSON($0, message: status == "pending") }, "next_cursor": next,
-            "member_count": all.filter { $0.role != "follower" }.count,
-            "follower_count": all.filter { $0.role == "follower" }.count, "public_member_list": "everyone",
+            "member_count": status == "pending" ? listed.count : all.filter { $0.role != "follower" }.count,
+            "follower_count": status == "pending" ? 0 : all.filter { $0.role == "follower" }.count, "public_member_list": "everyone",
         ]
         if admin {
-            payload["invited"] = clubRows.filter { $0.status == "invited" }.map { row -> [String: Any] in
+            payload["invited"] = clubRows.filter { $0.status == "invited" || $0.invitedBeside }.map { row -> [String: Any] in
                 ["id": row.id, "user_id": row.userId, "username": row.username, "display_name": row.name,
-                 "avatar_url": "", "invited_at": stamp(minutesAgo: row.minutesAgo)]
+                 "avatar_url": "", "invited_at": stamp(minutesAgo: row.invitedBeside ? 0 : row.minutesAgo),
+                 "following": row.invitedBeside]
             }
         }
         return serialize(payload)
@@ -3108,6 +3306,7 @@ enum PreviewData {
         let parts = path.split(separator: "/").map(String.init)
         guard parts.count == 3, parts[0] == "nodes" else { return nil }
         if parts[1] == adminSlug && parts[2] == "members" { return clubMembers(query) }
+        if parts[1] == marketSlug && parts[2] == "members" { return marketMembers(query) }
         if parts[2] == "reports" { return try reportsRead(parts[1], query: query) }
         if parts[2] == "event-submissions" { return try submissions(parts[1]) }
         return nil
@@ -3123,6 +3322,9 @@ enum PreviewData {
         guard parts.count >= 3, parts[0] == "nodes" else { return nil }
         let slug = parts[1]
         switch (method, parts.count, parts[2]) {
+        case ("PATCH", 4, "members") where slug == marketSlug:
+            guard signedIn else { throw APIError.unauthenticated }
+            return try marketMemberWrite(userId: parts[3], fields: fields)
         case ("PATCH", 4, "members"):
             return try updateMember(slug, userId: parts[3], fields: fields)
         case ("PATCH", 4, "reports"):
@@ -3132,6 +3334,11 @@ enum PreviewData {
         case ("DELETE", 4, "invitations"):
             guard signedIn else { throw APIError.unauthenticated }
             guard slug == adminSlug, role(slug) == "admin" else { throw APIError.message("not found", status: 404) }
+            // A follower's invitation goes and the follow stays.
+            if let index = clubRoster.firstIndex(where: { $0.userId == parts[3] && $0.invitedBeside }) {
+                clubRoster[index].invitedBeside = false
+                return #"{"status":"rescinded"}"#
+            }
             guard let index = clubRoster.firstIndex(where: { $0.userId == parts[3] && $0.status == "invited" }) else {
                 throw APIError.message("no invitation to rescind", status: 404)
             }
@@ -3141,6 +3348,14 @@ enum PreviewData {
             return nil
         }
     }
+
+    /// The server's `removalByVote`: the members vote on this patch's
+    /// proposals, here.
+    private static func removalByVote(_ slug: String) -> Bool {
+        let rules = fixtureRules[slug] ?? FixtureRules()
+        return rules.method != "admin" && rules.venue != "elsewhere"
+    }
+    private static let removalByVoteDenial = "this patch decides removals by vote: propose removing them, or ban them now and the members vote on it"
 
     /// `UpdateMember`'s status half, in its order.
     private static func updateMember(_ slug: String, userId: String, fields: [String: Any]) throws -> String {
@@ -3165,22 +3380,53 @@ enum PreviewData {
             return try changeRole(row, to: role, mine: mine)
         }
         guard let status = fields["status"] as? String else { throw APIError.message("invalid request body", status: 400) }
+        let hasRequest = row.status == "pending" || (row.status == "active" && row.requested)
         switch status {
         case "active":
-            guard row.status == "pending" else { throw APIError.message("can only approve pending members", status: 400) }
+            guard hasRequest else { throw APIError.message("can only approve pending members", status: 400) }
             set("active")
-        case "banned":
-            guard row.status == "active" else { throw APIError.message("can only ban active members", status: 400) }
-            guard userId != mine else { throw APIError.message("cannot ban yourself", status: 400) }
-            if row.role == "admin", clubRows.filter({ $0.role == "admin" && $0.status == "active" }).count <= 1 {
-                throw APIError.message("cannot ban the last admin", status: 409)
+            if let index = clubRoster.firstIndex(where: { $0.userId == userId }) {
+                clubRoster[index].role = "member"
+                clubRoster[index].requested = false
             }
-            set("banned")
+        case "removed", "banned":
+            // Remove and Ban (web v0.37.0), in the server's order and words.
+            let banning = status == "banned"
+            guard row.status == "active" else { throw APIError.message("can only remove or ban somebody active in this patch", status: 400) }
+            guard userId != mine else { throw APIError.message("you can't remove yourself; leave the patch instead", status: 400) }
+            if !banning && row.role == "follower" {
+                throw APIError.message("a follower can follow again at once, so a follower can only be banned", status: 400)
+            }
+            if row.role != "follower" && removalByVote(slug) { throw APIError.message(removalByVoteDenial, status: 409) }
+            if row.role == "admin", clubRows.filter({ $0.role == "admin" && $0.status == "active" }).count <= 1 {
+                throw APIError.message("cannot remove the last admin", status: 409)
+            }
+            let until = (fields["banned_until"] as? String) ?? ""
+            if !banning && !until.isEmpty { throw APIError.message("banned_until belongs to a ban", status: 400) }
+            var days: Int?
+            if banning && !until.isEmpty {
+                guard let end = PatchworkEvent.parseDate(until) else { throw APIError.message("banned_until must be a date (YYYY-MM-DD)", status: 400) }
+                guard end > Date() else { throw APIError.message("banned_until must be in the future", status: 400) }
+                days = max(1, Int((end.timeIntervalSinceNow / 86_400).rounded(.up)))
+            }
+            set(banning ? "banned" : "left")
+            if let index = clubRoster.firstIndex(where: { $0.userId == userId }) {
+                clubRoster[index].bannedForDays = days
+                clubRoster[index].requested = false
+                clubRoster[index].invitedBeside = false
+            }
         case "left":
+            // A follower whose request is turned down stays a follower.
+            if row.status == "active" && row.requested, let index = clubRoster.firstIndex(where: { $0.userId == userId }) {
+                clubRoster[index].requested = false
+                clubRoster[index].message = ""
+                break
+            }
             guard row.status == "pending" || row.status == "banned" else {
                 throw APIError.message("can only reject pending or reinstate banned members", status: 400)
             }
             set("left")
+            if let index = clubRoster.firstIndex(where: { $0.userId == userId }) { clubRoster[index].bannedForDays = nil }
         default:
             throw APIError.message("invalid status value", status: 400)
         }
@@ -3226,6 +3472,14 @@ enum PreviewData {
             throw APIError.message("no account with that username", status: 404)
         }
         if let row = clubRows.first(where: { $0.userId == person.0 }) {
+            // A follower is invited beside the follow (web v0.37.0): they
+            // keep following while they decide.
+            if row.status == "active" && row.role == "follower" {
+                if row.requested { throw APIError.message("they have already asked to join: approve their request instead", status: 409) }
+                if row.invitedBeside { throw APIError.message("already invited", status: 409) }
+                if let index = clubRoster.firstIndex(where: { $0.userId == person.0 }) { clubRoster[index].invitedBeside = true }
+                return "{\"status\":\"invited\",\"membership_id\":\"\(row.id)\",\"user_id\":\"\(person.0)\"}"
+            }
             switch row.status {
             case "active": throw APIError.message("already in this patch", status: 409)
             case "pending": throw APIError.message("they have already asked to join: approve their request instead", status: 409)
@@ -3627,7 +3881,6 @@ enum PreviewData {
         case "tags": json = #"[{"name":"craft","motif":"scissors","node_count":3},{"name":"music","motif":"musicNotes","node_count":6},{"name":"venue","motif":"buildings","node_count":1},{"name":"community","node_count":6},{"name":"archive","node_count":0}]"#
         case "events": json = eventsPage(query)
         case "nodes/common-thread/members": json = members
-        case "nodes/\(marketSlug)/members": json = marketMembers
         case "nodes/listening-room/members": json = withheldMembers
         case "nodes/listening-room/governance": json = #"{"items":[],"published_only":true}"#
         case "nodes/common-thread/governance/overview": json = overviewJSON("common-thread", base: overview)

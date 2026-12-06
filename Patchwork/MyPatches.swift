@@ -116,8 +116,17 @@ struct MyPatchesSettings: View {
     @State private var refused = false
     @State private var busy: String?
     @State private var joining: Membership?
-    @State private var confirming: Membership?
+    /// An exit waiting on its confirmation. The verb is the button's, not
+    /// the row's (the web's `handleLeave(m, withdrawing)`): a follower who
+    /// has asked is under both Following and Requested, and Withdraw under
+    /// one must not unfollow, nor Unfollow under the other withdraw.
+    @State private var confirming: PendingExit?
     @Environment(\.scenePhase) private var scenePhase
+
+    private struct PendingExit {
+        let row: Membership
+        let withdrawing: Bool
+    }
 
     private var sections: DashboardGrouping.Sections { DashboardGrouping.group(session.memberships) }
     private var cardEmpty: Bool { card?.isEmpty == true }
@@ -185,21 +194,20 @@ struct MyPatchesSettings: View {
             }
         }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
-                            titleVisibility: .visible, presenting: confirming) { row in
-            let pending = row.standing == .pending
-            Button(pending ? "Withdraw request" : (row.standing == .active(.follower) ? "Unfollow" : "Leave"), role: .destructive) {
-                Task { await exit(row) }
+                            titleVisibility: .visible, presenting: confirming) { asked in
+            Button(asked.withdrawing ? "Withdraw request" : (asked.row.standing == .active(.follower) ? "Unfollow" : "Leave"), role: .destructive) {
+                Task { await exit(asked) }
             }
             Button("Cancel", role: .cancel) {}
         }
     }
 
     private var confirmTitle: String {
-        guard let row = confirming else { return "" }
-        switch row.standing {
-        case .pending: return "Withdraw your request to \(row.name)?"
-        case .active(.follower): return "Unfollow \(row.name)?"
-        default: return "Leave \(row.name)?"
+        guard let asked = confirming else { return "" }
+        if asked.withdrawing { return "Withdraw your request to \(asked.row.name)?" }
+        switch asked.row.standing {
+        case .active(.follower): return "Unfollow \(asked.row.name)?"
+        default: return "Leave \(asked.row.name)?"
         }
     }
 
@@ -294,13 +302,15 @@ struct MyPatchesSettings: View {
             nameDoor(row)
             HStack(spacing: 6) {
                 pill("Awaiting approval")
-                if let day = MyPatchesRules.day(row.joinedAt) {
+                // The request's own moment: a follower's `joined_at` is the
+                // day they followed.
+                if let day = MyPatchesRules.day(row.requestedAt ?? row.joinedAt) {
                     Text("Asked \(day)").font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
                 }
             }
             // No contact control: a request is not standing in the room yet,
             // so there is nothing to share into.
-            Button { confirming = row } label: {
+            Button { confirming = PendingExit(row: row, withdrawing: true) } label: {
                 Text("Withdraw").font(Font.pw.subheadline).inkAction("arrow.uturn.backward")
             }
             .buttonStyle(.borderless)
@@ -326,7 +336,9 @@ struct MyPatchesSettings: View {
                 Text(state.detail).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
             }
             ActsRow {
-                if let join = MyPatchesRules.rung(row) {
+                // No rung while a request is out: the server refuses a
+                // second one, and the request is under Requested.
+                if !row.hasRequest, let join = MyPatchesRules.rung(row) {
                     Button { joining = row } label: {
                         if busy == row.slug { ProgressView() } else { Text(MyPatchesRules.rungTitle(join)).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwOnAccent).frame(minHeight: 30) }
                     }
@@ -335,7 +347,7 @@ struct MyPatchesSettings: View {
                     .disabled(busy != nil)
                     .accessibilityIdentifier("myPatchesJoin-\(row.slug)")
                 }
-                Button { confirming = row } label: {
+                Button { confirming = PendingExit(row: row, withdrawing: false) } label: {
                     Text("Unfollow").font(Font.pw.subheadline).foregroundStyle(Color.pwText).tapTarget()
                 }
                 .buttonStyle(.borderless)
@@ -379,15 +391,21 @@ struct MyPatchesSettings: View {
     }
 
     /// Two verbs, two routes (web ADR 088): a request is withdrawn, a
-    /// relationship is left. Routing on the row's standing is what makes a
+    /// relationship is left. Routing on the button pressed is what makes a
     /// stale page safe — a request approved since the page loaded is refused
-    /// by `withdraw` rather than quietly resigned.
-    private func exit(_ row: Membership) async {
-        await perform(row) {
-            switch row.standing {
-            case .pending:
+    /// by `withdraw` rather than quietly resigned — and what keeps a
+    /// follower's request and their follow apart.
+    private func exit(_ asked: PendingExit) async {
+        let row = asked.row
+        if asked.withdrawing {
+            await perform(row) {
                 try await session.withdraw(row.slug)
                 return "Request withdrawn"
+            }
+            return
+        }
+        await perform(row) {
+            switch row.standing {
             case .active(.follower):
                 try await session.unfollow(row.slug)
                 return "Unfollowed patch"
