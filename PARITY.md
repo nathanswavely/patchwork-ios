@@ -7,8 +7,8 @@ supports. This app aims for parity of function and layout on public-facing
 features first, then member actions, in a native iOS feel rather than the web's
 styling.
 
-**Last checked:** web `v0.36.0` (`1d6f060`) against app main `910d183`, on
-2026-12-01.
+**Last checked:** web `v0.38.0` (`54c03ec`) against app main `9abfd28`, on
+2026-12-06.
 
 ## Keeping it current
 
@@ -42,34 +42,34 @@ two to each other.
 |---|---|---|---|
 | `/`, `/patches`, `/my` | Built | `QuiltHome`, `QuiltBrowser`, `QuiltCanvas` | Quilt, My Quilt, list mode |
 | `/map`, `/map/my` | Built | `QuiltMap` | Zoom buttons and the in-view lens left out |
-| `/events`, `/events/my` | Built | `Events`, `EventFilters` | Date presets, tag filter. No search inside a patch's calendar yet (below) |
-| `/events/:id` | Partial | `Events` (detail) | No "detach" for an imported event (`POST events/{id}/detach`) |
-| `/events/new`, `/events/:id/edit` | Built | `EventForm`, `EventPosting`, `EventEditing` | Opened from the patch, not as a bare page |
+| `/events`, `/events/my` | Partial | `Events`, `EventFilters` | Date presets, tag filter. Since v0.38.0 the web offers Subscribe here, to each selected tag's feed or the quilt's (`tags/{name}/events.ics` and `.rss`, `events.ics` and `.rss`); the app has none. An `/events` link's view (`when`, `from`, `to`, `tags`, `q`) isn't read, so it opens unfiltered. The tag filter narrows only the pages loaded, which the web stopped doing in v0.38.0. No search inside a patch's calendar yet (below) |
+| `/events/:id` | Partial | `Events` (detail) | No "detach" for an imported event (`POST events/{id}/detach`). No repeating-event line or acts, and co-hosts read "with X" rather than in "Hosted by" (below) |
+| `/events/new`, `/events/:id/edit` | Built | `EventForm`, `EventPosting`, `EventEditing` | Opened from the patch, not as a bare page. No Repeat and no co-host picker (below) |
 | `/discover` | Built | `Discover` | |
 | `/dashboard` | Partial | `Dashboard` | Attention needed, Add a patch. Since v0.36.0 the web splits "Needs you" (invitations, requests, votes owed, then your own requests waiting on an answer) from "Coming up", and every line names its patch |
 | `/notifications` | Partial | `Notifications` | Rows don't name the sender (`node_name`). The web dropped its category chips; the app keeps them |
 | `/activity` | Not yet | | What's New feed, `GET /api/v1/activity`. The web has no link to it yet either |
-| `/about`, `/label`, `/lining`, `/governance`, `/privacy`, `/terms` | Built | `QuiltInfo` | One info stack on the account menu |
+| `/about`, `/label`, `/lining`, `/governance`, `/privacy`, `/terms` | Built | `QuiltInfo` | One info stack on the account menu. The Label's message form and About's invite-only line aren't here (below) |
 | `/ai` | Not yet | | Patchwork & AI page, `GET /api/v1/ai`. Belongs in the `QuiltInfo` stack and in `Links.swift` |
 | `/patches/:slug` | Built | `PatchProfile`, `PatchProfileParts` | Docked profile and four glimpses. No nonprofit badge yet (below) |
 | `/patches/:slug/events` | Built | `PatchCalendar` | ICS and RSS subscribe |
-| `/patches/:slug/members` | Partial | `PatchMembers` | Since v0.36.0 the web lists outstanding invitations to admins, each with who sent it (`invited_by`); the app shows only their count |
-| `/patches/:slug/governance` and below: docs, history, propose, proposals, record, rules, new | Partial | `Governance`, `PatchGovernance`, `GovernanceDocuments`, `DocumentAuthoring`, `ProposalDetail`, `ProposalForm`, `RulesChange*` | v0.36.0's governance additions aren't here yet (below). The interim-admin offer has no Accept or Decline (below) |
+| `/patches/:slug/members` | Partial | `PatchMembers` | Since v0.36.0 the web lists outstanding invitations to admins, each with who sent it (`invited_by`); the app shows only their count. Remove is refused on a voting patch since v0.37.0 (below) |
+| `/patches/:slug/governance` and below: docs, history, propose, proposals, record, rules, new | Partial | `Governance`, `PatchGovernance`, `GovernanceDocuments`, `DocumentAuthoring`, `ProposalDetail`, `ProposalForm`, `RulesChange*` | v0.36.0's governance additions aren't here yet, nor v0.37.0's removal proposals or the early-close warning (below). The interim-admin offer has no Accept or Decline (below) |
 | `/patches/:slug/noticeboard`, `/:id`, `/new` | Built | `PatchNoticeboard`, `NoticeDetail`, `Noticeboard` | |
 | `/patches/:slug/claim`, `/setup` | Built | `Claiming`, `PatchCreation` | |
 | `/patches/:slug/settings/info`, `/appearance` | Built | `PatchForm` (edit mode), `PatchSettings` | Edit patch, from the profile's ⋯ menu |
-| `/patches/:slug/settings/members`, `/noticeboard` | Built | `PatchAdmin`, `JoinRequests`, `NoticeReports` | Doors at the head of the admin's rooms |
+| `/patches/:slug/settings/members`, `/noticeboard` | Partial | `PatchAdmin`, `JoinRequests`, `NoticeReports` | Doors at the head of the admin's rooms. Since v0.38.0 the report queue carries proposal-comment rows, which the app misreads (below). Since v0.37.0 a request from a follower wears a "follows" pill, and a follower's row has Invite; the app has neither |
 | `/patches/:slug/settings/intro`, `/sources`, `/notifications`, `/verification`, `/danger` | Website | | Admin-only. The edit form links out |
-| `/patches/new`, `/submit` | Partial | `PatchCreation`, `PatchSuggestion` | Since v0.36.0 the web asks a new patch's timezone (`POST /nodes` takes `timezone`); the app sets it only in Edit patch |
+| `/patches/new`, `/submit` | Partial | `PatchCreation`, `PatchSuggestion` | Since v0.36.0 the web asks a new patch's timezone (`POST /nodes` takes `timezone`); the app sets it only in Edit patch. Since v0.38.0 the web runs creation in four steps (About, Where, Appearance, How it's run, `?step=N`) and offers the block drafter at Appearance; the app is one form with a preset tile, and leaves drafting to the website as Patch Settings does. Still one `POST /nodes` |
 | `/quilts/:host/patches/:slug` | Partial | `RemotePatch` | Read-only; no Follow for a patch on another quilt (`users/me/remote-follows`) |
 | `/users/:username` | Built | `PersonProfile` | |
 | `/invite/:token` | Built | `AccountInvites` | Doesn't yet say who sent the invitation (`invited_by` on `users/me/invitations`, v0.36.0) |
-| `/login`, `/signup/complete`, `/welcome` | Built | `SignIn`, `Welcome`, `Passkeys` | Code sign-in and passkeys |
+| `/login`, `/signup/complete`, `/welcome` | Built | `SignIn`, `Welcome`, `Passkeys` | Code sign-in and passkeys. Doesn't say before the address that the quilt is by invitation (below) |
 | `/login/link/:token`, `/claims/verify-email` | Website | | Email links. They stay in the browser and aren't claimed by app links |
 | `/settings`, `/settings/notifications`, `/settings/patches`, `/settings/security` | Built | `Settings`, `NotificationPreferences`, `MyPatches`, `Passkeys` | |
 | `/settings/blocked` | Built | `BlockedPeopleSettings` | Each with Unblock; the rest of a row opens the person |
 | `/settings/quilts` | Not yet | `QuiltSwitcher` (device only) | Connected quilts synced with the account (`users/me/quilts`) |
-| `/admin`, `/admin/*` | Website | | Instance administration |
+| `/admin`, `/admin/*` | Website | | Instance administration. So are v0.37.0's Administration card on a profile and v0.38.0's escalated reports and Label messages (`admin/label/messages`) |
 | `/patches/:slug/` + `manage*`, `charters*`, `proposals*`, `events/:id`, `governance-setup` | Redirect | `Links.swift` | |
 
 ## Features that span pages
@@ -79,13 +79,20 @@ two to each other.
 | AI disclosure: the question on every form that posts, the "Made with AI" tag, the patch's AI work badge, the reader's hide switch, the `unlabelled_ai` report reason | Built | `AIUse`, the posting forms, `Events`, `NoticeDetail`, `ProposalDetail`, `PatchCard`, `Settings` | Web ADR 2026-10-20. Follows the quilt's `ai_disclosure`; on `required` a post is refused in the form, before the server would refuse it |
 | Struck records on the governance Record (v0.36.0, client-breaking) | Built | `GovernanceRecordEntry`, `GovernanceRecordList` | A record marked `entered_in_error` stays on the Record, crossed out and muted, under the web's "Entered in error. This record counts for nothing." Council entries name who stood down (`stood_down`). The `seat` entries (a seat added or removed with the council's new size, vacated, stepped in, made admin) read as the web's do. Striking a record is still the website's |
 | Blocking a person (web #494, ADR "a block is the reader's, not the room's") | Built | `Blocking`, `PersonProfile`, `NoticeDetail`, `PatchNoticeboard`, `PatchProfile`, `ProposalDetail` | Block beside Report on a profile, a notice, a reply and a proposal comment; the web's sheet as a full-height sheet with its "also report" toggle. A blocked person's notice, reply or comment reads "Hidden. You blocked {name}" in its place, and an admin keeps their tools on it. No toast: the item changing is the confirmation, and VoiceOver says it |
-| Replies to replies under a proposal (v0.38.0, client-breaking) | Built | `Discussion.rows`, `ProposalDetail` | Three levels, as the web draws them. Reply is offered at every level; a reply under the third joins its parent's replies, and anything deeper is drawn at the third rather than lost |
+| Replies to replies under a proposal (v0.38.0, client-breaking) | Built | `Discussion.rows`, `ProposalDetail` | Three levels, as the web draws them. Reply, Edit and Delete are offered at every level, as web #515 has them; a reply under the third joins its parent's replies, and anything deeper is drawn at the third rather than lost |
 | Invite-only quilts at sign-in (v0.38.0, client-breaking) | Built | `SignInFlow`, `SignInSheet` | `invite_required` from verify, or from signup, ends on "No account for this address" and the web's sentence, with "Use a different email". The invite link itself is the website's |
+| Invite-only quilts, said up front (v0.38.0) | Not yet | | `invite_only` on `GET instance` isn't read. The web's sign-in says "New accounts on {quilt} are by invitation" before an address is typed and drops "Create an account"; About says it too, with "Join {quilt}" leading to sign-in |
+| Requests and invitations beside a follow (v0.37.0, client-breaking) | Not yet | `Relationship`, `RelationshipControls`, `MyPatches`, `Dashboard` | **Fix first.** A follower who asks to join stays `role: follower, status: active` with `requested: true` on `me/nodes`; the app reads only `status == "pending"`, so the patch head shows Following with no "Membership requested", the Dashboard's Requested group misses it, and My Patches offers Send request again, which the server refuses. A follower's invitation (`following: true` on `users/me/invitations`) is hidden behind Following on the patch head; the web shows Accept and Decline beside it |
+| Removing a member the patch's way (v0.37.0, client-breaking) | Not yet | `PatchMembers`, `PatchAdmin` | **Fix first.** Remove sends `status: "banned"`, which a voting patch now refuses (409) for members and admins. There the web offers a removal proposal instead (`removal`: `remove` or `ban`, with `ban_days` and `interim_ban`, on a membership proposal), and an admin's interim ban while it runs. Elsewhere remove (`status: "removed"`) and ban (with `banned_until`) are two acts; the app's Remove is the ban. A proposal's `removal` isn't shown |
+| Votes that close early (v0.37.0, client-breaking) | Partial | `ProposalDetail`, `Governance` | The proposal is read again after every vote, so a vote that closed on turnout reads closed. Missing: the warning before the ballot that would close it (`closing_ballots`), and the "Closes early once everyone eligible has voted" line (`closes_on_turnout`) |
 | Governance from v0.36.0 | Not yet | | A member can stand for a vacant seat (a membership proposal naming themselves). A member can file minutes on a patch that decides elsewhere (always members-only). The meeting-place note (`venue_note` in the rules) shows on the Governance tab and is edited with the rules. An admin can strike a record (`POST nodes/{slug}/attestations/{id}/strike`, step-up). Rules changes already carry `venue_note` through untouched |
 | Interim-admin offer (`membership.interim_offer`) | Not yet | | Accept or Decline on the governance overview: `POST nodes/{slug}/interim-offer/accept` and `/decline` |
 | Nonprofit badge (`nodes.nonprofit`) | Not yet | | Shown on the patch head; set on create, on suggest and in Edit patch |
 | Search inside a patch | Not yet | | `search=` on `/events`, `/nodes/{slug}/proposals`, `/nodes/{slug}/members`, as `.searchable` |
 | Filter chips (web ADR 2026-10-29) | Partial | `FilterSheet` | The web shows one row of chips on the canvas, plus a find field; the app shows every chip in a sheet |
-| Event co-hosts | Not yet | | Web #438, not merged |
+| Event co-hosts (v0.38.0) | Partial | `Events` (detail) | Confirmed links show as "with" chips; the web names them in "Hosted by A, B, and C". No co-host picker on the event form (`POST events/{id}/links`), no "Can edit" (`can_edit`, `PATCH events/{id}/links/{nodeId}`), and a co-host with `viewer_co_edits` isn't offered Edit |
+| Repeating events (v0.38.0) | Not yet | | `repeat` on `POST events`: weekly on chosen weekdays, monthly by date or by nth or last weekday, with an interval and an end date. A date's page reads the rule (`repeat`, `series_id` on `GET events/{id}`) and offers Edit this date, Edit every date and Stop repeating (`event-series/{id}`). Each date already shows here as an ordinary event |
+| Reporting a proposal comment (v0.38.0) | Not yet | `ProposalDetail`, `NoticeReports` | No Report on a comment (`entity_type: "comment"`); the block sheet's "also report" reports the person. The patch queue now carries comment rows (`target`, `proposal_id`, `gone`); the app offers them a notice's actions, where the server takes `dismiss` and `remove`, and can't open the proposal |
+| The Label's message form (v0.38.0) | Not yet | | `POST label/message`, no account needed: a topic, a body, an optional reply address, and for "Something is broken" the screen as `page` and the app's own `client`. The web opens it from "Report a problem" in its footer. Belongs on the Label in `QuiltInfo` |
 | Bell dropdown | Built | `Notifications` | Desktop-only on the web; a phone gets the page, like the app's sheet |
 | Long lists past page one | Built | `MembershipPage`, `PatchCalendar` | Cursors followed |
