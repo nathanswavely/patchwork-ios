@@ -159,6 +159,95 @@ final class ProposalPostingTests: XCTestCase {
         XCTAssertNil(discussion.putToVote)
     }
 
+    // MARK: A removal (web v0.37.0)
+
+    func testARemovalIsAMembershipProposalNamingItsPersonAndHowItEnds() throws {
+        var draft = ProposalDraft(title: "Ban Hana Sato", kind: .removal, durationHours: 336)
+        XCTAssertEqual(ProposalPosting.problem(draft), "Choose who this removal is about")
+        draft.removalTargetID = "u-hana"
+        XCTAssertNil(ProposalPosting.problem(draft))
+        XCTAssertEqual(try json(ProposalBody(draft, rules: majority, isPatchAdmin: false, ai: .off)),
+                       #"{"body":"","duration_hours":336,"proposal_type":"membership","removal":"remove","target_user_id":"u-hana","title":"Ban Hana Sato"}"#,
+                       "a removal sends no days and no interim flag it was not given")
+        draft.removalKind = .ban
+        draft.banDays = " 30 "
+        XCTAssertEqual(try json(ProposalBody(draft, rules: majority, isPatchAdmin: false, ai: .off)),
+                       #"{"ban_days":30,"body":"","duration_hours":336,"proposal_type":"membership","removal":"ban","target_user_id":"u-hana","title":"Ban Hana Sato"}"#)
+        draft.banDays = ""
+        XCTAssertNil(ProposalPosting.problem(draft), "empty is a ban with no end")
+        XCTAssertNil(ProposalBody(draft, rules: majority, isPatchAdmin: false, ai: .off).banDays)
+        draft.banDays = "0"
+        XCTAssertNil(ProposalBody(draft, rules: majority, isPatchAdmin: false, ai: .off).banDays, "nought is no end, as the web sends it")
+        draft.banDays = "two weeks"
+        XCTAssertEqual(ProposalPosting.problem(draft), "Enter the number of days, or leave it empty for a ban with no end")
+        draft.banDays = "-3"
+        XCTAssertEqual(ProposalPosting.problem(draft), "Enter the number of days, or leave it empty for a ban with no end")
+        draft.banDays = "14"
+        draft.removalKind = .remove
+        XCTAssertNil(ProposalBody(draft, rules: majority, isPatchAdmin: false, ai: .off).banDays, "days belong to a ban")
+    }
+
+    func testOnlyAnAdminBansAtOnceAndThatVoteSendsNoWindow() throws {
+        var draft = ProposalDraft(title: "Ban Hana Sato", kind: .removal, durationHours: 336)
+        draft.removalTargetID = "u-hana"
+        draft.removalKind = .ban
+        draft.interimBan = true
+        XCTAssertEqual(try json(ProposalBody(draft, rules: majority, isPatchAdmin: true, ai: .off)),
+                       #"{"body":"","interim_ban":true,"proposal_type":"membership","removal":"ban","target_user_id":"u-hana","title":"Ban Hana Sato"}"#,
+                       "the server fixes the window of a vote behind an interim ban")
+        let member = ProposalBody(draft, rules: majority, isPatchAdmin: false, ai: .off)
+        XCTAssertNil(member.interimBan, "only an admin can ban somebody while the vote runs")
+        XCTAssertEqual(member.durationHours, 336)
+    }
+
+    func testRemovalFieldsAreNotSentWithAnyOtherProposal() throws {
+        var draft = ProposalDraft(title: "Open on Tuesdays", kind: .removal, durationHours: 168)
+        draft.removalTargetID = "u-hana"
+        draft.removalKind = .ban
+        draft.banDays = "30"
+        draft.interimBan = true
+        draft.kind = .action
+        XCTAssertEqual(try json(ProposalBody(draft, rules: majority, isPatchAdmin: true, ai: .off)),
+                       #"{"body":"","duration_hours":168,"proposal_type":"action","title":"Open on Tuesdays"}"#,
+                       "a removal left behind by a change of type is not sent")
+    }
+
+    func testARemovalIsReadFromTheListsWordAndTheDetailsObject() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let row = try decoder.decode(Proposal.self, from: Data(#"{"id":"p1","title":"Ban Hana","removal":"ban"}"#.utf8))
+        XCTAssertEqual(row.removal, ProposalRemoval(kind: "ban"))
+        XCTAssertEqual(row.removal?.label, "Ban")
+        let removed = try decoder.decode(Proposal.self, from: Data(#"{"id":"p1","title":"Remove Hana","removal":"remove"}"#.utf8))
+        XCTAssertEqual(removed.removal?.label, "Removal")
+        let detail = try decoder.decode(Proposal.self, from: Data(#"{"id":"p1","title":"Ban Hana","removal":{"kind":"ban","interim_ban":true,"ban_days":1}}"#.utf8))
+        XCTAssertEqual(detail.removal, ProposalRemoval(kind: "ban", banDays: 1, interimBan: true))
+        XCTAssertEqual(detail.removal?.sentence("Hana Sato"),
+                       "If this passes, Hana Sato is banned from this patch for 1 day, and can’t join, follow or ask to join until the ban ends. They don’t vote on it. An admin banned them while the vote runs. If it doesn’t pass, they are back as they were.")
+        let plain = try decoder.decode(Proposal.self, from: Data(#"{"id":"p1","title":"Remove Hana","removal":{"kind":"remove","interim_ban":false}}"#.utf8))
+        XCTAssertEqual(plain.removal?.sentence("Hana Sato"),
+                       "If this passes, Hana Sato is removed from this patch, and can come back the way anyone joins it. They don’t vote on it.")
+        XCTAssertNil(try decoder.decode(Proposal.self, from: Data(#"{"id":"p1","title":"T","removal":null}"#.utf8)).removal)
+        XCTAssertNil(try decoder.decode(Proposal.self, from: Data(#"{"id":"p1","title":"T"}"#.utf8)).removal)
+    }
+
+    func testARemovalIsAboutSomebodyElseInTheRoomAndOpensWithTheirName() {
+        let rows = [
+            PatchMember(id: "1", userId: "me", username: "me", displayName: "Me", avatarUrl: nil, role: "admin"),
+            PatchMember(id: "2", userId: "u-ines", username: "ines", displayName: "Ines Duarte", avatarUrl: nil, role: "admin"),
+            PatchMember(id: "3", userId: "u-hana", username: "hana", displayName: "Hana Sato", avatarUrl: nil, role: "member"),
+            PatchMember(id: "4", userId: "u-dot", username: "dot", displayName: "Dot Reyes", avatarUrl: nil, role: "follower"),
+        ]
+        let people = ProposalPosting.removable(rows, me: "me")
+        XCTAssertEqual(people.map(\.id), ["u-ines", "u-hana"], "leaving is how you remove yourself; a follower is banned directly")
+        XCTAssertEqual(people.map(\.name), ["Ines Duarte (admin)", "Hana Sato"])
+        XCTAssertEqual(ProposalPosting.removalTitle(.ban, name: "Hana Sato"), "Ban Hana Sato")
+        XCTAssertEqual(ProposalPosting.removalTitle(.remove, name: "Hana Sato"), "Remove Hana Sato")
+        XCTAssertTrue(ProposalPosting.removalHint(.ban).hasSuffix(" They can read this proposal but don’t vote on it."))
+        XCTAssertEqual(ProposalPosting.Kind.removal.proposalType, "membership")
+        XCTAssertEqual(ProposalPosting.Kind.removal.label, "Removal")
+    }
+
     func testTheAnswerIsReadAsAProposal() throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

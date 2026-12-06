@@ -13,11 +13,14 @@ import SwiftUI
 ///
 /// For the patch's own admin the room is also where its membership is kept
 /// (web `PatchSettingsMembers.svelte`): doors to the requests waiting, to
-/// inviting somebody, and to the people removed, and Remove on each row
-/// but their own — on the swipe and the long press, as Mail and Contacts
-/// keep a row's acts. Beside Remove are the role changes the web's control
-/// makes: Promote to admin where the patch's rules let an admin make one,
-/// and Make member on an admin's row.
+/// inviting somebody, to the followers and to the people banned, and on
+/// each row but their own the patch's way of removing somebody — on the
+/// swipe and the long press, as Mail and Contacts keep a row's acts. Where
+/// the members vote, that is Propose removal; where an admin decides, or
+/// the patch decides at its meetings, it is Remove and Ban (web v0.37.0).
+/// Beside them are the role changes the web's control makes: Promote to
+/// admin where the patch's rules let an admin make one, and Make member on
+/// an admin's row.
 struct PatchMemberList: View {
     @EnvironmentObject private var session: QuiltSession
     let quilt: Quilt
@@ -27,12 +30,19 @@ struct PatchMemberList: View {
     @State private var loading = false
     @State private var loaded = false
     @State private var error: String?
-    /// The admin's three counts: the queue, the invitations out, and the
-    /// people removed.
+    /// The admin's counts: the queue, the invitations out, and the people
+    /// banned. Followers are the roster's own count.
     @State private var pendingCount = 0
     @State private var invitedCount = 0
-    @State private var removedCount = 0
-    @State private var removing: PatchMember?
+    @State private var bannedCount = 0
+    /// Remove or Ban waiting on its confirmation.
+    @State private var confirming: MemberActOn?
+    /// The ban sheet, open on whom, and the ban it handed back, waiting for
+    /// the sheet to go before it is confirmed.
+    @State private var banning: PatchMember?
+    @State private var chosenBan: MemberActOn?
+    /// A removal proposal being written about whom.
+    @State private var proposing: PatchMember?
     /// A role change waiting on its confirmation.
     @State private var changing: PendingRole?
     /// The patch's rules, which say whether a promotion made here would be
@@ -54,8 +64,8 @@ struct PatchMemberList: View {
                 Section {
                     ForEach(roster.members) { member in
                         memberRow(member)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) { removeAct(member); roleActs(member) }
-                            .contextMenu { roleActs(member); removeAct(member) }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) { removalActs(member); roleActs(member) }
+                            .contextMenu { roleActs(member); removalActs(member) }
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 3) {
@@ -74,6 +84,12 @@ struct PatchMemberList: View {
                     }
                     .foregroundStyle(Color.pwTextMuted).textCase(nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                } footer: {
+                    if runs, let note = PatchAdmin.removalNote(rules: overview?.rules, membershipPolicy: overview?.membershipPolicy) {
+                        Text(note).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("membersRemovalNote")
+                    }
                 }
                 if let cursor = roster.cursor, !cursor.isEmpty {
                     Button("Load more") { Task { await load(after: cursor) } }
@@ -114,13 +130,25 @@ struct PatchMemberList: View {
             }
         }
         .confirmationDialog("Are you sure?",
-                            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible, presenting: removing) { member in
-            Button("Remove", role: .destructive) { Task { await remove(member) } }
+                            isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+                            titleVisibility: .visible, presenting: confirming) { asked in
+            Button(asked.act.title, role: .destructive) { Task { await perform(asked.act, on: asked.member) } }
                 .accessibilityIdentifier("confirmAct")
             Button("Cancel", role: .cancel) {}
-        } message: { member in
-            Text(PatchAdmin.MemberAct.remove.consequence(member.name))
+        } message: { asked in
+            Text(asked.act.consequence(for: asked.member))
+        }
+        .sheet(item: $banning, onDismiss: { confirming = chosenBan; chosenBan = nil }) { member in
+            BanSheet(name: member.name) { until in chosenBan = MemberActOn(act: .ban(until: until), member: member) }
+        }
+        .sheet(item: $proposing) { member in
+            ProposalFormSheet(slug: slug, rules: overview?.rules, seats: overview?.seats ?? [],
+                              nextContestOpens: overview?.nextContestOpens, isPatchAdmin: runs,
+                              removalTarget: member.userId) { _ in
+                // The proposal is the Governance room's; what this room
+                // shows changes only with a ban placed meanwhile, which the
+                // form has already announced.
+            }
         }
         .confirmationDialog("Are you sure?",
                             isPresented: Binding(get: { changing != nil }, set: { if !$0 { changing = nil } }),
@@ -152,14 +180,32 @@ struct PatchMemberList: View {
         }
     }
 
-    /// Remove, where this reader may: never their own row. Not a destructive
-    /// role, which would have the list animate the row away before the
+    /// The patch's way of removing somebody, where this reader may: never
+    /// their own row, and nothing until the rules are read. Not destructive
+    /// roles, which would have the list animate the row away before the
     /// confirmation has been answered.
-    @ViewBuilder private func removeAct(_ member: PatchMember) -> some View {
-        if runs && PatchAdmin.mayRemove(member, me: session.me?.id) {
-            Button { removing = member } label: { Label("Remove", systemImage: "person.fill.xmark") }
-                .tint(.red)
-                .accessibilityIdentifier("memberRemove-\(member.username ?? member.id)")
+    @ViewBuilder private func removalActs(_ member: PatchMember) -> some View {
+        if runs, let rules = overview?.rules {
+            let handle = member.username ?? member.id
+            let me = session.me?.id
+            if PatchAdmin.removalByVote(rules) {
+                if PatchAdmin.mayRemove(member, me: me) {
+                    Button { proposing = member } label: { Label("Propose removal", systemImage: "person.fill.xmark") }
+                        .tint(.red)
+                        .accessibilityIdentifier("memberProposeRemoval-\(handle)")
+                }
+            } else {
+                if PatchAdmin.mayBan(member, me: me) {
+                    Button { banning = member } label: { Label("Ban", systemImage: "nosign") }
+                        .tint(.red)
+                        .accessibilityIdentifier("memberBan-\(handle)")
+                }
+                if PatchAdmin.mayRemove(member, me: me) {
+                    Button { confirming = MemberActOn(act: .remove, member: member) } label: { Label("Remove", systemImage: "person.fill.xmark") }
+                        .tint(.orange)
+                        .accessibilityIdentifier("memberRemove-\(handle)")
+                }
+            }
         }
     }
 
@@ -198,7 +244,7 @@ struct PatchMemberList: View {
         }
     }
 
-    /// The three rooms an admin keeps, each with its count.
+    /// The rooms an admin keeps, each with its count.
     private var adminSection: some View {
         Section {
             NavigationLink { JoinRequestsView(slug: slug, close: close) } label: {
@@ -209,11 +255,17 @@ struct PatchMemberList: View {
                 adminDoor("Invite a member", symbol: "envelope", count: invitedCount, unit: "invited")
             }
             .accessibilityIdentifier("membersInvite")
-            if removedCount > 0 {
+            // Followers are invited and banned from their own room: the
+            // roster here is members and admins.
+            NavigationLink { FollowersView(slug: slug, close: close) } label: {
+                adminDoor("Followers", symbol: "heart", count: roster.followerCount)
+            }
+            .accessibilityIdentifier("membersFollowers")
+            if bannedCount > 0 {
                 NavigationLink { RemovedMembersView(slug: slug, close: close) } label: {
-                    adminDoor("Removed members", symbol: "person.fill.xmark", count: removedCount)
+                    adminDoor("Banned", symbol: "nosign", count: bannedCount)
                 }
-                .accessibilityIdentifier("membersRemoved")
+                .accessibilityIdentifier("membersBanned")
             }
         }
     }
@@ -232,15 +284,18 @@ struct PatchMemberList: View {
     }
 
     /// Off the roster at once, back with the quilt's sentence on a refusal —
-    /// "cannot ban the last admin" among them.
-    private func remove(_ member: PatchMember) async {
-        guard let userId = member.userId, let index = roster.members.firstIndex(of: member) else { return }
+    /// "cannot remove the last admin" among them, and the vote's sentence
+    /// where the patch's rules changed since they were read, which reads
+    /// the rules again so the row offers what the patch now does.
+    private func perform(_ act: PatchAdmin.MemberAct, on member: PatchMember) async {
+        // By id: the row may have been read again while a sheet was open.
+        guard let userId = member.userId, let index = roster.members.firstIndex(where: { $0.id == member.id }) else { return }
         withAnimation { roster.members.remove(at: index); roster.memberCount = max(0, roster.memberCount - 1) }
         outcome = nil
-        let act = PatchAdmin.MemberAct.remove
         do {
             try await session.api.setMember(slug: slug, userId: userId, act)
-            removedCount += 1
+            // A removal is not a ban, and is listed nowhere.
+            if case .ban = act { bannedCount += 1 }
             outcome = AdminOutcome(text: act.done)
             UIAccessibility.post(notification: .announcement, argument: act.done)
             session.adminChanged()
@@ -248,6 +303,7 @@ struct PatchMemberList: View {
             if case APIError.unauthenticated = error { session.signedOut() }
             withAnimation { roster.members.insert(member, at: min(index, roster.members.count)); roster.memberCount += 1 }
             outcome = AdminOutcome(text: ProposalDetailView.sentence(error, fallback: act.failed), refused: true)
+            if let fresh: GovernanceOverview = try? await api.get("nodes/\(slug)/governance/overview") { overview = fresh }
         }
     }
     private func load(after: String? = nil) async {
@@ -260,11 +316,11 @@ struct PatchMemberList: View {
             if after == nil && runs {
                 invitedCount = page.invited?.count ?? 0
                 async let pending = try? api.memberTotal(slug: slug, status: "pending")
-                async let banned = try? api.memberTotal(slug: slug, status: "banned")
+                async let banned = try? api.bannedTotal(slug: slug)
                 async let rules: GovernanceOverview? = try? api.get("nodes/\(slug)/governance/overview")
                 let (p, b, o) = await (pending, banned, rules)
                 pendingCount = p ?? pendingCount
-                removedCount = b ?? removedCount
+                bannedCount = b ?? bannedCount
                 overview = o ?? overview
             }
         } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
@@ -274,6 +330,13 @@ struct PatchMemberList: View {
         if let after, !after.isEmpty { items.append(URLQueryItem(name: "after", value: after)) }
         return items
     }
+}
+
+/// Remove or Ban waiting to be confirmed: which, on whom.
+struct MemberActOn: Identifiable {
+    let act: PatchAdmin.MemberAct
+    let member: PatchMember
+    var id: String { member.id }
 }
 
 /// A role change waiting to be confirmed: on whom, and which.

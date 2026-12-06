@@ -533,6 +533,10 @@ struct PatchProposalList: View {
                         }.font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
                         HStack(spacing: 8) {
                             OutcomeBadge(proposal: proposal)
+                            if let removal = proposal.removal {
+                                Text(removal.label).font(Font.pw.captionSemibold).foregroundStyle(Color.pwTextMuted)
+                                    .accessibilityIdentifier("proposalRemovalBadge")
+                            }
                             if let line = Self.rowLine(proposal) {
                                 Text(line).font(Font.pw.captionSemibold).foregroundStyle(Color.pwTextMuted)
                                     .accessibilityIdentifier("proposalTimeLeft")

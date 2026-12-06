@@ -41,8 +41,8 @@ final class GettingInTests: XCTestCase {
 
     func testAStandingTheIndexHoldsOutranksAnInvitation() throws {
         let node = try patch(#"{"id":"p","name":"Food Share","slug":"food-share","visibility":"public","membership_policy":"invite_only"}"#)
-        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.member), invited: true), .holding(.member))
-        XCTAssertEqual(Relationship.resolve(node: node, standing: .pending, invited: true), .requested)
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .active(.member), invited: true), .holding(.member, beside: nil))
+        XCTAssertEqual(Relationship.resolve(node: node, standing: .pending, invited: true), .requested(follow: true))
     }
 
     func testAnInvitationIsNotAnsweredOnAMovedOrBannedPatch() throws {

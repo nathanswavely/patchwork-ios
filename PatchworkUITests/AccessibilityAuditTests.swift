@@ -535,10 +535,10 @@ final class AccessibilityAuditTests: XCTestCase {
         try need(app.buttons["inviteRescind-ivy"])
         audit(app, "Invite a member")
         back(app)
-        app.buttons["membersRemoved"].tap()
-        try need(app.navigationBars["Removed members"])
-        try need(app.buttons["reinstate-max"])
-        audit(app, "Removed members")
+        app.buttons["membersBanned"].tap()
+        try need(app.navigationBars["Banned"])
+        try need(app.buttons["liftBan-max"])
+        audit(app, "Banned")
     }
 
     /// Making a patch: the fork, the create form and its map picker, the
