@@ -118,13 +118,14 @@ final class GovernanceFlowTests: XCTestCase {
 
         let heading = app.staticTexts["discussionHeading"]
         XCTAssertTrue(scroll(app, to: heading))
-        XCTAssertEqual(heading.label, "Discussion (3)", "items and their replies")
+        XCTAssertEqual(heading.label, "Discussion (4)", "items, their replies, and a reply to a reply")
 
         let thumbs = app.buttons.matching(identifier: "reaction-\u{1F44D}").firstMatch
         XCTAssertTrue(scroll(app, to: thumbs))
         XCTAssertTrue(thumbs.label.contains("Thumbs up, 1"))
         thumbs.tap()
         XCTAssertTrue(wait(app.buttons.matching(identifier: "reaction-\u{1F44D}").firstMatch, label: "Thumbs up, 2"), "a reaction moves the count")
+        XCTAssertTrue(scroll(app, to: app.staticTexts["I can cover the second Tuesday."]), "a reply to a reply is drawn (v0.38.0)")
 
         let field = app.textFields["commentField"]
         XCTAssertTrue(scroll(app, to: field))

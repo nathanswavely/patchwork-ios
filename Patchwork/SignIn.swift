@@ -20,6 +20,9 @@ struct SignInFlow: Equatable {
         case email
         case code(email: String)
         case username(token: String, email: String)
+        /// The address has no account, and the quilt takes new ones only by
+        /// invitation: nothing to choose, only another address to try.
+        case inviteRequired(email: String)
         /// A username and a recovery code instead of an email.
         case recovery
         case done(User)
@@ -33,6 +36,10 @@ struct SignInFlow: Equatable {
         case verified(User)
         /// `auth/magic-link/verify` said the address has no account yet.
         case usernameRequired(token: String)
+        /// The address has no account, and new accounts are by invitation:
+        /// `invite_required` from `auth/magic-link/verify`, or the same code
+        /// refusing `auth/signup`.
+        case inviteRequired
         /// `auth/signup` made the account.
         case created(User)
         /// A refusal, in the sentence the person is shown. It never moves the
@@ -95,6 +102,15 @@ struct SignInFlow: Equatable {
             error = nil
             usernameTouched = false
             step = .username(token: token, email: email)
+        case .inviteRequired:
+            switch step {
+            case .code(let email), .username(_, let email):
+                error = nil
+                code = ""
+                step = .inviteRequired(email: email)
+            default:
+                return
+            }
         case .created(let user):
             guard case .username = step else { return }
             error = nil
@@ -102,7 +118,12 @@ struct SignInFlow: Equatable {
         case .rejected(let message):
             error = message
         case .useDifferentEmail:
-            guard case .code = step else { return }
+            switch step {
+            case .code: break
+            // The web clears the address here: it is the one that has no account.
+            case .inviteRequired: email = ""
+            default: return
+            }
             code = ""
             error = nil
             step = .email
@@ -232,6 +253,7 @@ struct SignInFlow: Equatable {
             switch try await api.verify(email: email, code: flow.code) {
             case .signedIn(let user): flow.apply(.verified(user))
             case .usernameRequired(let token): flow.apply(.usernameRequired(token: token))
+            case .inviteRequired: flow.apply(.inviteRequired)
             }
         } catch {
             flow.apply(.rejected(Self.codeSentence(error)))
@@ -251,6 +273,8 @@ struct SignInFlow: Equatable {
         do {
             let user = try await api.signUp(token: token, username: username, displayName: flow.displayName.trimmingCharacters(in: .whitespacesAndNewlines))
             flow.apply(.created(user))
+        } catch let error as APIError where error.code == "invite_required" {
+            flow.apply(.inviteRequired)
         } catch {
             flow.apply(.rejected(Self.sentence(error)))
         }
@@ -323,6 +347,7 @@ struct SignInSheet: View {
                     case .email: emailStep
                     case .code(let email): codeStep(email: email)
                     case .username: usernameStep
+                    case .inviteRequired: inviteRequiredStep
                     case .recovery: recoveryStep
                     case .done: ProgressView().frame(maxWidth: .infinity)
                     }
@@ -450,6 +475,25 @@ struct SignInSheet: View {
                 .buttonStyle(.plain).accessibilityIdentifier("signInDifferentEmail")
             }
             .padding(.top, 2)
+        }
+    }
+
+    /// The web's words for an address a quilt will not make an account for.
+    static func byInvitation(_ quiltName: String) -> String {
+        "New accounts on \(quiltName) are by invitation. To create one, open the invite link you were sent."
+    }
+
+    private var inviteRequiredStep: some View {
+        Group {
+            heading("No account for this address")
+            Text(Self.byInvitation(quiltName))
+                .font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("signInInviteRequired")
+            Button { model.flow.apply(.useDifferentEmail) } label: {
+                Text("Use a different email").font(Font.pw.subheadline).inkAction("arrow.uturn.backward").tapTarget()
+            }
+            .buttonStyle(.plain).accessibilityIdentifier("signInDifferentEmail")
         }
     }
 
