@@ -230,17 +230,19 @@ enum StepUp {
 private struct StepUpPresenter: ViewModifier {
     @ObservedObject var gate: StepUpGate
     let api: PatchworkAPI
+    let suspended: Bool
     func body(content: Content) -> some View {
         content.sheet(item: $gate.prompt, onDismiss: { gate.dismissed() }) { _ in
-            StepUpSheet(api: api) { gate.finish($0) }
+            StepUpSheet(api: api, suspended: suspended) { gate.finish($0) }
         }
     }
 }
 
 extension View {
-    /// Present the gate's Confirm sheet over this screen.
-    func stepUpSheet(_ gate: StepUpGate, api: PatchworkAPI) -> some View {
-        modifier(StepUpPresenter(gate: gate, api: api))
+    /// Present the gate's Confirm sheet over this screen. A suspended
+    /// account reaches step-up and adding a passkey, and not recovery codes.
+    func stepUpSheet(_ gate: StepUpGate, api: PatchworkAPI, suspended: Bool = false) -> some View {
+        modifier(StepUpPresenter(gate: gate, api: api, suspended: suspended))
     }
 }
 
@@ -250,6 +252,10 @@ extension View {
 /// and then shows exactly one of three things (`StepUp.decide`).
 struct StepUpSheet: View {
     let api: PatchworkAPI
+    /// The account is suspended (web v0.43.0): the quilt refuses it
+    /// recovery codes, so the sheet never sends it to make a set, and
+    /// offers a passkey instead, as the web's suspended page does.
+    var suspended = false
     let onFinish: (StepUpGate.Outcome) -> Void
 
     private enum Phase: Equatable {
@@ -287,6 +293,7 @@ struct StepUpSheet: View {
                         passkeyFirst(then: codes)
                     case .deciding(.enterCode(let ready)): enterCode(ready: ready)
                     case .deciding(.signInAgain): signInAgain
+                    case .deciding(.makeCodes) where suspended: needsPasskey
                     case .deciding(.makeCodes): makeCodes
                     case .confirmedLow(let line):
                         heading("Confirmed")
@@ -374,7 +381,9 @@ struct StepUpSheet: View {
                 // The two failures that no other code will fix get the door
                 // to what will, under the sentence that explains it.
                 if failureCode == "recovery_codes_too_new" { signOutButton }
-                if failureCode == "no_recovery_codes" { makeCodesLink }
+                if failureCode == "no_recovery_codes" {
+                    if suspended { needsPasskey } else { makeCodesLink }
+                }
             }
         }
     }
@@ -424,6 +433,44 @@ struct StepUpSheet: View {
             .tint(Color.pwAccent)
             .controlSize(.large)
             .accessibilityIdentifier("stepUpMakeCodes")
+        }
+    }
+
+    /// A suspended account with nothing to confirm with: the quilt will not
+    /// make it codes, and will take a passkey. On a quilt this app cannot
+    /// use passkeys on, the line stands alone; the website can add one.
+    private var needsPasskey: some View {
+        Group {
+            heading("Confirm it’s you")
+            Text("Deleting needs a passkey to confirm.")
+                .font(Font.pw.body).foregroundStyle(Color.pwText)
+                .accessibilityIdentifier("stepUpNeedsPasskey")
+            if let passkeyError {
+                Text(passkeyError).font(Font.pw.footnote).foregroundStyle(Color.pwText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("stepUpPasskeyError")
+            }
+            if PasskeyDomains.supports(api.base) {
+                primary("Add one", identifier: "stepUpAddPasskey", enabled: true) { addPasskey() }
+            }
+        }
+    }
+
+    /// Adds the passkey, then reads again what this session can confirm
+    /// with, which now leads with that passkey.
+    private func addPasskey() {
+        guard !busy else { return }
+        busy = true
+        passkeyError = nil
+        Task {
+            do {
+                try await api.addPasskey()
+                busy = false
+                await load()
+            } catch {
+                busy = false
+                passkeyError = Passkeys.sentence(error, for: .enroll)
+            }
         }
     }
 

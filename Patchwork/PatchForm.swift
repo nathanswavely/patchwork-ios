@@ -190,6 +190,8 @@ struct PatchFormView: View {
     @State private var draft: PatchDraft
     @State private var busy = false
     @State private var failure: String?
+    /// A link address refused before it was added to the list.
+    @State private var linkFailure: String?
     /// A setup the quilt refused for good — the window closed, or somebody
     /// else's claim got there first. The form stays to be read; the act at
     /// its foot becomes the way out.
@@ -540,12 +542,16 @@ struct PatchFormView: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .fieldStyle()
                     .accessibilityIdentifier("newLinkURL")
+                    .onChange(of: newLinkURL) { _, _ in linkFailure = nil }
                 TextField("Label (optional)", text: $newLinkLabel)
                     .fieldStyle()
                     .accessibilityIdentifier("newLinkLabel")
                 Button {
                     let url = newLinkURL.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !url.isEmpty else { return }
+                    // Said here, under the button, rather than at the foot
+                    // of the form where nobody adding a link is looking.
+                    if let problem = LinkAddress.problem(url) { linkFailure = problem; return }
                     withAnimation {
                         draft.links.append(PatchLink(url: url, label: newLinkLabel.trimmingCharacters(in: .whitespacesAndNewlines)))
                         newLinkURL = ""; newLinkLabel = ""
@@ -557,6 +563,13 @@ struct PatchFormView: View {
                 .inkAction("plus")
                 .disabled(newLinkURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityIdentifier("addLink")
+                if let linkFailure {
+                    Label { Text(linkFailure).font(Font.pw.footnote) } icon: {
+                        Image(systemName: "exclamationmark.circle").font(Font.pw.footnote)
+                    }
+                    .foregroundStyle(Color.pwText)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -678,7 +691,12 @@ struct PatchFormView: View {
         guard !busy else { return }
         failure = nil
         let original: PatchDraft? = { if case .edit(_, let original, _) = mode { return original } else { return nil } }()
-        if let problem = editing ? draft.editProblem(from: original, ai: ai) : draft.problem(ai: ai) {
+        // The addresses first: the server would refuse the whole save for one.
+        if let problem = ([draft.website] + draft.links.map(\.url)).lazy.compactMap(LinkAddress.problem).first {
+            failure = problem
+            return
+        }
+                if let problem = editing ? draft.editProblem(from: original, ai: ai) : draft.problem(ai: ai) {
             failure = problem
             if problem == AIDisclosure.missingLine {
                 var target = "aiUse"

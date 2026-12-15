@@ -505,6 +505,12 @@ struct PatchSheet: View {
                         HStack {
                             Text(proposal.title).foregroundStyle(Color.pwText)
                             Spacer()
+                            // A question is said to be one before its badge,
+                            // so an open one is not read as a vote.
+                            if proposal.isSenseCheck {
+                                Text("Sense check").font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                                    .accessibilityIdentifier("proposalChipSense")
+                            }
                             OutcomeBadge(proposal: proposal)
                         }
                     }.accessibilityIdentifier("proposalChip")

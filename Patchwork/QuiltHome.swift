@@ -38,34 +38,16 @@ struct QuiltHome: View {
     }
     var body: some View {
         Group {
-            if #available(iOS 18.0, *) {
-                TabView(selection: $pane) {
-                    Tab(value: Pane.quilt) { quiltPane } label: { quiltLabel }
-                    Tab("Events", systemImage: "calendar", value: Pane.events) { eventsPane }
-                    Tab("Discover", systemImage: "safari", value: Pane.discover) { discoverPane }
-                    // There is no Dashboard until there is an account to dash:
-                    // the tab arrives with the session and leaves with it.
-                    if session.me != nil {
-                        Tab("Dashboard", systemImage: "rectangle.stack", value: Pane.dashboard) { dashboardPane }
-                    }
-                    // A plain tab, not a search-role one: the system lays a
-                    // search-role tab out as its own magnifier pill once it has
-                    // been selected, which split the bar and read as a lost
-                    // item. This app has its own field in the top bar and uses
-                    // none of the search role's behaviour, so the tab stays in
-                    // line with the other four (see onChange).
-                    Tab("Search", systemImage: "magnifyingglass", value: Pane.search) { searchPane }
-                }
+            // A suspended account's one page, in place of this quilt's tabs
+            // (web v0.43.0). The sheets below stay attached, so Switch quilt
+            // still works from it.
+            if session.suspendedAccount != nil {
+                SuspendedScreen()
             } else {
-                TabView(selection: $pane) {
-                    quiltPane.tabItem { quiltLabel }.tag(Pane.quilt)
-                    eventsPane.tabItem { Label("Events", systemImage: "calendar") }.tag(Pane.events)
-                    discoverPane.tabItem { Label("Discover", systemImage: "safari") }.tag(Pane.discover)
-                    if session.me != nil {
-                        dashboardPane.tabItem { Label("Dashboard", systemImage: "rectangle.stack") }.tag(Pane.dashboard)
-                    }
-                    searchPane.tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(Pane.search)
-                }
+                tabs
+                    // Hold the quilt's tab to switch lens or quilt, the way a
+                    // profile tab switches accounts.
+                    .background(TabBarLongPress(item: 0) { session.switching = true })
             }
         }
         // The first account's Welcome, over the whole app the way the web's
@@ -96,8 +78,6 @@ struct QuiltHome: View {
         // Letting go of the account takes its tab with it, so the selection
         // has to come home rather than point at a place that is gone.
         .onChange(of: session.me) { _, now in if now == nil, pane == .dashboard { pane = .quilt } }
-        // Hold the quilt's tab to switch lens or quilt, the way a profile tab switches accounts.
-        .background(TabBarLongPress(item: 0) { session.switching = true })
         .sheet(item: $session.docked, onDismiss: { session.sheetDismissed() }) { patch in PatchSheet(initial: patch) }
         .sheet(isPresented: $session.switching, onDismiss: {
             if wantsPicker { wantsPicker = false; finding = true }
@@ -131,6 +111,39 @@ struct QuiltHome: View {
         .onChange(of: scenePhase) { _, now in session.scenePhaseChanged(to: now) }
         .environmentObject(session)
     }
+    /// The quilt's five places, or four while nobody is signed in.
+    @ViewBuilder private var tabs: some View {
+        if #available(iOS 18.0, *) {
+            TabView(selection: $pane) {
+                Tab(value: Pane.quilt) { quiltPane } label: { quiltLabel }
+                Tab("Events", systemImage: "calendar", value: Pane.events) { eventsPane }
+                Tab("Discover", systemImage: "safari", value: Pane.discover) { discoverPane }
+                // There is no Dashboard until there is an account to dash:
+                // the tab arrives with the session and leaves with it.
+                if session.me != nil {
+                    Tab("Dashboard", systemImage: "rectangle.stack", value: Pane.dashboard) { dashboardPane }
+                }
+                // A plain tab, not a search-role one: the system lays a
+                // search-role tab out as its own magnifier pill once it has
+                // been selected, which split the bar and read as a lost
+                // item. This app has its own field in the top bar and uses
+                // none of the search role's behaviour, so the tab stays in
+                // line with the other four (see onChange).
+                Tab("Search", systemImage: "magnifyingglass", value: Pane.search) { searchPane }
+            }
+        } else {
+            TabView(selection: $pane) {
+                quiltPane.tabItem { quiltLabel }.tag(Pane.quilt)
+                eventsPane.tabItem { Label("Events", systemImage: "calendar") }.tag(Pane.events)
+                discoverPane.tabItem { Label("Discover", systemImage: "safari") }.tag(Pane.discover)
+                if session.me != nil {
+                    dashboardPane.tabItem { Label("Dashboard", systemImage: "rectangle.stack") }.tag(Pane.dashboard)
+                }
+                searchPane.tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(Pane.search)
+            }
+        }
+    }
+
     /// Follows the link waiting in the store, if it is for this quilt.
     private func take() {
         guard let url = store.incoming, url.host()?.lowercased() == session.quilt.url.host()?.lowercased() else { return }

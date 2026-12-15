@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import Combine
 import SwiftUI
 import WebKit
 
@@ -105,6 +106,20 @@ struct LaunchLens: Equatable {
     /// whole state: there is one session per quilt, held in the cookie jar,
     /// and this is the quilt's own answer to `auth/me` about it.
     @Published private(set) var me: User?
+    /// A suspended account, held apart from `me` (web v0.43.0). The web
+    /// treats a suspended account as signed out everywhere but its one page,
+    /// and so does this: `me` stays nil, so nothing else asks the quilt for
+    /// anything an account would, and the quilt's tabs give way to
+    /// `SuspendedScreen`. The other quilts are not touched.
+    @Published private(set) var suspendedAccount: User?
+    /// Whoever owns the account on this quilt, suspended or not: for the
+    /// pages a suspended account still reaches (deleting it).
+    var accountHolder: User? { me ?? suspendedAccount }
+    /// Listening for a suspended refusal from any request on this quilt.
+    private var suspensionWatch: AnyCancellable?
+    /// When `auth/me` was last asked because of one, so a quilt whose
+    /// answers disagree cannot set off one read after another.
+    private var suspensionAsked: Date?
     /// Every patch this reader holds something on — active or pending — as
     /// the quilt last stated it. One index, read by the profile, the cards and
     /// the Dashboard alike, so no two surfaces can disagree about who the
@@ -180,6 +195,12 @@ struct LaunchLens: Equatable {
             drawnFromKeep = true
         }
         if let kept = QuiltKeep.read(.icon, of: quilt), let image = UIImage(data: kept) { showIcon(image) }
+        suspensionWatch = NotificationCenter.default.publisher(for: .patchworkSuspended)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                let host = note.userInfo?["host"] as? String
+                Task { @MainActor in await self?.suspensionReported(host: host) }
+            }
     }
     func apply(colorMode next: ColorMode) {
         QuiltTheme.colorMode = next
@@ -304,12 +325,13 @@ struct LaunchLens: Equatable {
     /// always did.
     func refreshAccount() async {
         guard api.hasSession() else {
-            me = nil; memberships = []; scope = .whole
+            me = nil; suspendedAccount = nil; memberships = []; scope = .whole
             _ = launchLens.accountRead(nil)
             return
         }
         do {
             let user = try await api.account()
+            if hold(user) { _ = launchLens.accountRead(nil); return }
             me = user
             if let lens = launchLens.accountRead(user) { scope = lens }
             await refreshMemberships()
@@ -321,11 +343,27 @@ struct LaunchLens: Equatable {
     }
 
     /// The sheet's ending: the account menu is what confirms it.
+    ///
+    /// The sign-in answers do not say whether the account is suspended; only
+    /// `auth/me` does (web v0.43.0). So, as the web's own sign-in does, it is
+    /// read before the account is believed, and a suspended one is held apart
+    /// rather than signed in. A quilt that cannot answer it leaves the
+    /// sign-in's own answer standing, and the refusal backstop below still
+    /// catches a suspension on the first request it meets.
     func signedIn(_ user: User) {
-        me = user
         launchLens.signedInMidSession()
+        if hold(user) { return }
         Task {
+            let account: User
+            do { account = try await api.account() }
+            catch APIError.unauthenticated { signedOut(); return }
+            catch { account = user }
+            if hold(account) { return }
+            me = account
             await refreshMemberships()
+            // A refusal on the way may have shown the account is suspended
+            // after all, and then there is nobody to welcome.
+            guard me != nil else { return }
             // A reader who belongs nowhere yet — an account made a moment
             // ago, on the username step — is shown the Welcome once.
             if WelcomeRule.shouldWelcome(memberships: memberships, dismissed: WelcomeRule.dismissed(quilt: quilt, userID: user.id)) {
@@ -347,6 +385,7 @@ struct LaunchLens: Equatable {
     /// is gone, whatever was being asked for.
     func signedOut() {
         me = nil
+        suspendedAccount = nil
         // My Quilt is only a lens for somebody the quilt knows; without an
         // account there is nothing for `scope=my` to be about.
         scope = .whole
@@ -355,6 +394,31 @@ struct LaunchLens: Equatable {
         welcoming = false
         unread = UnreadTally.cleared
         stopUnreadPoll()
+    }
+
+    // MARK: A suspended account
+
+    /// The one funnel every account answer passes through. A suspended
+    /// account clears everything a signed-in one holds and is kept apart, so
+    /// the app reads this quilt as a visitor would, apart from the one page.
+    /// True when it was held.
+    private func hold(_ user: User) -> Bool {
+        guard user.isSuspended else { suspendedAccount = nil; return false }
+        signedOut()
+        suspendedAccount = user
+        return true
+    }
+
+    /// Some request on some quilt was refused as suspended. Only this
+    /// quilt's own refusal counts here, and it only means "ask again":
+    /// `auth/me` decides. Asked at most once every few seconds, so a quilt
+    /// whose `auth/me` disagrees with its refusals cannot start a loop.
+    func suspensionReported(host: String?) async {
+        guard let host, !host.isEmpty, host.lowercased() == quilt.url.host()?.lowercased() else { return }
+        guard suspendedAccount == nil else { return }
+        if let asked = suspensionAsked, Date().timeIntervalSince(asked) < 5 { return }
+        suspensionAsked = Date()
+        await refreshAccount()
     }
 
     // MARK: The unread count
@@ -381,6 +445,9 @@ struct LaunchLens: Equatable {
     /// request nobody asked for.
     func scenePhaseChanged(to phase: ScenePhase) {
         guard phase == .active else { stopUnreadPoll(); return }
+        // Lifting a suspension is not announced: the next `auth/me` simply
+        // carries no date, and the quilt comes back.
+        if suspendedAccount != nil { Task { await refreshAccount() }; return }
         Task { await refreshUnread() }
         startUnreadPoll()
     }

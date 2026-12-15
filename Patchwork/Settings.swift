@@ -243,6 +243,29 @@ func sentenceCased(_ text: String) -> String {
     return first.uppercased() + text.dropFirst()
 }
 
+/// A patch's or a profile's link address, checked as far as its scheme
+/// before it is sent (web v0.40.0's `normalizeLinkURL`). The server adds
+/// `https://` to an address typed without one and refuses any other scheme,
+/// so a `mailto:` or `javascript:` address is answered here, in the
+/// server's own words, without a round trip. Everything else goes to the
+/// server, which stays the authority.
+enum LinkAddress {
+    static let refusal = "That doesn't look like a link. It should start with https://"
+
+    static func problem(_ raw: String) -> String? {
+        let link = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !link.isEmpty, let colon = link.firstIndex(of: ":") else { return nil }
+        let scheme = link[..<colon]
+        // A scheme is a letter and then letters, digits, `+`, `.` or `-`.
+        guard let first = scheme.unicodeScalars.first, CharacterSet.letters.contains(first), first.isASCII,
+              scheme.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "+.-".unicodeScalars.contains($0)) })
+        else { return nil }
+        // "localhost:8080" reads as a scheme too, and is a host and a port.
+        if link.range(of: "^[A-Za-z0-9.-]+:[0-9]+(/|$)", options: .regularExpression) != nil { return nil }
+        return ["http", "https"].contains(scheme.lowercased()) ? nil : refusal
+    }
+}
+
 // MARK: - Profile
 
 struct ProfileSettings: View {
@@ -399,6 +422,10 @@ struct ProfileSettings: View {
 
     private func save() async {
         guard let changes else { return }
+        if let problem = draft?.links.lazy.compactMap({ LinkAddress.problem($0.url) }).first {
+            failure = problem
+            return
+        }
         saving = true
         failure = nil
         defer { saving = false }
@@ -412,7 +439,9 @@ struct ProfileSettings: View {
         } catch APIError.unauthenticated {
             session.signedOut()
         } catch {
-            failure = SignInModel.sentence(error)
+            // The server writes its refusals lower case ("that doesn't look
+            // like a link…"), for the web to place mid-toast.
+            failure = sentenceCased(SignInModel.sentence(error))
         }
     }
 }
@@ -676,15 +705,46 @@ struct SecuritySettings: View {
 
 // MARK: - Your data
 
-struct YourDataSettings: View {
-    @EnvironmentObject private var session: QuiltSession
-    private struct TakenFile: Identifiable {
+/// One of the files the quilt hands a person about themselves, fetched and
+/// passed to the share sheet. Settings' Your data and a suspended account's
+/// page both take the personal export, and take it the same way.
+@MainActor final class FileTaker: ObservableObject {
+    struct Taken: Identifiable {
         let url: URL
         var id: String { url.absoluteString }
     }
-    @State private var file: TakenFile?
-    @State private var fetching: String?
-    @State private var failure: String?
+    @Published var file: Taken?
+    /// The path on its way, so its row can wear the spinner.
+    @Published private(set) var fetching: String?
+    @Published var failure: String?
+
+    /// Fetched into a folder of its own under the app's temporary directory,
+    /// named as the quilt named it, and handed to the share sheet — Save to
+    /// Files is the download, and anything else the reader wants is one
+    /// more choice on the same sheet.
+    func take(_ path: String, fallback: String, from session: QuiltSession) async {
+        guard fetching == nil else { return }
+        fetching = path
+        failure = nil
+        defer { fetching = nil }
+        do {
+            let download = try await session.api.download(path)
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(download.filename ?? fallback)
+            try download.data.write(to: url, options: .atomic)
+            file = Taken(url: url)
+        } catch APIError.unauthenticated {
+            session.signedOut()
+        } catch {
+            failure = SignInModel.sentence(error)
+        }
+    }
+}
+
+struct YourDataSettings: View {
+    @EnvironmentObject private var session: QuiltSession
+    @StateObject private var taker = FileTaker()
 
     var body: some View {
         List {
@@ -699,7 +759,7 @@ struct YourDataSettings: View {
                         .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                     take("Take a copy", path: "users/me/seamrip", fallback: "patchwork-member-seamrip.zip", id: "dataSeamrip")
                 } header: { settingsHeading("Member seamrip") }
-                if let failure {
+                if let failure = taker.failure {
                     Section { Text(failure).font(Font.pw.footnote).foregroundStyle(Color.pwText) }
                 }
             }
@@ -708,43 +768,35 @@ struct YourDataSettings: View {
         .groundedList()
         .navigationTitle("Your data")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
+        .sheet(item: $taker.file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
     }
 
     private func take(_ title: String, path: String, fallback: String, id: String) -> some View {
-        Button { Task { await fetch(path, fallback: fallback) } } label: {
+        TakeFileRow(title: title, path: path, fallback: fallback, id: id, taker: taker)
+    }
+}
+
+/// A row that fetches one file and hands it on: the words, and the share
+/// glyph or, while it is on its way, a spinner.
+struct TakeFileRow: View {
+    let title: String
+    let path: String
+    let fallback: String
+    let id: String
+    @ObservedObject var taker: FileTaker
+    @EnvironmentObject private var session: QuiltSession
+    var body: some View {
+        Button { Task { await taker.take(path, fallback: fallback, from: session) } } label: {
             HStack(spacing: 8) {
                 Text(title).font(Font.pw.body).foregroundStyle(Color.pwText)
                 Spacer(minLength: 0)
-                if fetching == path { ProgressView() } else {
+                if taker.fetching == path { ProgressView() } else {
                     Image(systemName: "square.and.arrow.up").foregroundStyle(Color.pwTextMuted)
                 }
             }
         }
-        .disabled(fetching != nil)
+        .disabled(taker.fetching != nil)
         .accessibilityIdentifier(id)
-    }
-
-    /// Fetched into a folder of its own under the app's temporary directory,
-    /// named as the quilt named it, and handed to the share sheet — Save to
-    /// Files is the download, and anything else the reader wants is one
-    /// more choice on the same sheet.
-    private func fetch(_ path: String, fallback: String) async {
-        fetching = path
-        failure = nil
-        defer { fetching = nil }
-        do {
-            let download = try await session.api.download(path)
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let url = folder.appendingPathComponent(download.filename ?? fallback)
-            try download.data.write(to: url, options: .atomic)
-            file = TakenFile(url: url)
-        } catch APIError.unauthenticated {
-            session.signedOut()
-        } catch {
-            failure = SignInModel.sentence(error)
-        }
     }
 }
 
@@ -762,7 +814,10 @@ struct DeleteAccountSettings: View {
     @State private var failure: String?
     @State private var blockers: [Refusal.PatchRef] = []
 
-    private var username: String { session.me?.username ?? "" }
+    /// The account holder's, suspended or not: a suspended account still
+    /// deletes itself from its one page.
+    private var username: String { session.accountHolder?.username ?? "" }
+    private var suspended: Bool { session.suspendedAccount != nil }
     private var matches: Bool { !username.isEmpty && typed == username }
 
     var body: some View {
@@ -822,7 +877,7 @@ struct DeleteAccountSettings: View {
         .background(Color.pwGround.ignoresSafeArea())
         .navigationTitle("Delete account")
         .navigationBarTitleDisplayMode(.inline)
-        .stepUpSheet(gate, api: session.api)
+        .stepUpSheet(gate, api: session.api, suspended: suspended)
     }
 
     private func paragraph(_ lead: String, _ rest: String) -> some View {
@@ -833,9 +888,23 @@ struct DeleteAccountSettings: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// The patches in the way, each a door to the patch itself, where the
-    /// handover happens.
-    private var blockerList: some View {
+    /// The patches in the way.
+    @ViewBuilder private var blockerList: some View {
+        if suspended {
+            // A suspended account cannot hand a patch on, so it is told who
+            // can (web `Suspended`), and is offered no door it cannot use.
+            Text("You're the only admin of \(blockers.map(\.name).joined(separator: ", ")). Ask the stewards to hand it on first.")
+                .font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("deleteSoleAdmin")
+                .cardSurface()
+        } else {
+            handOnList
+        }
+    }
+
+    /// Each a door to the patch itself, where the handover happens.
+    private var handOnList: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Hand these patches to somebody else first — you are their only admin.")
                 .font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)

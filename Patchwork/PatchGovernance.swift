@@ -146,9 +146,22 @@ struct PatchGovernanceHome: View {
                         NavigationLink {
                             proposalList
                         } label: {
+                            // The badge counts proposals only (web v0.43.0):
+                            // a sense check is a question, waiting on nobody.
                             Label("Proposals", systemImage: "checkmark.bubble")
                                 .badge(overview.openProposals ?? 0)
                         }.accessibilityIdentifier("governanceProposals")
+                        // Open sense checks are said on a row of their own, in
+                        // the web's words, leading to the same list as the
+                        // web's second link does.
+                        if let checks = overview.openSenseChecks, checks > 0 {
+                            NavigationLink {
+                                proposalList
+                            } label: {
+                                Label(Self.senseChecksLine(checks), systemImage: "questionmark.bubble")
+                                    .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
+                            }.accessibilityIdentifier("governanceSenseChecks")
+                        }
                         NavigationLink {
                             GovernanceRecordList(quilt: quilt, slug: patch.slug, close: close)
                         } label: {
@@ -208,6 +221,9 @@ struct PatchGovernanceHome: View {
     /// What an admin of the patch still does on the website: rare desk
     /// work, each a deliberate act on the whole patch's record.
     static let websiteNote = "Publishing a document or making it members only, recording a text a meeting adopted, and adding a council seat happen on this quilt’s website."
+    /// "1 sense check", "2 sense checks": the web's words for the open ones.
+    static func senseChecksLine(_ count: Int) -> String { "\(count) sense check\(count == 1 ? "" : "s")" }
+
     /// "1 proposal needs your vote", "3 proposals need your vote".
     static func needsVoteLine(_ count: Int) -> String {
         count == 1 ? "1 proposal needs your vote" : "\(count) proposals need your vote"
@@ -527,13 +543,16 @@ struct PatchProposalList: View {
                         Text(proposal.title).font(Font.pw.headline).foregroundStyle(Color.pwText)
                         HStack(spacing: 8) {
                             if let author = proposal.authorName, !author.isEmpty {
-                                Text("\(proposal.isDirectChange ? "applied by" : "by") \(author)")
+                                Text("\(Self.bylineWord(proposal)) \(author)")
                             }
                             if let created = ProfileDate.day(proposal.createdAt) { Text(created) }
                         }.font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
                         HStack(spacing: 8) {
                             OutcomeBadge(proposal: proposal)
-                            if let removal = proposal.removal {
+                            if proposal.isSenseCheck {
+                                Text("Sense check").font(Font.pw.captionSemibold).foregroundStyle(Color.pwTextMuted)
+                                    .accessibilityIdentifier("proposalSenseBadge")
+                            } else if let removal = proposal.removal {
                                 Text(removal.label).font(Font.pw.captionSemibold).foregroundStyle(Color.pwTextMuted)
                                     .accessibilityIdentifier("proposalRemovalBadge")
                             }
@@ -542,7 +561,8 @@ struct PatchProposalList: View {
                                     .accessibilityIdentifier("proposalTimeLeft")
                             }
                         }
-                        if (proposal.approveCount ?? 0) + (proposal.rejectCount ?? 0) > 0 {
+                        // A question has no tally to lean either way.
+                        if !proposal.isSenseCheck, (proposal.approveCount ?? 0) + (proposal.rejectCount ?? 0) > 0 {
                             MiniTally(approve: proposal.approveCount ?? 0, reject: proposal.rejectCount ?? 0)
                         }
                     }.padding(.vertical, 4)
@@ -604,12 +624,19 @@ struct PatchProposalList: View {
     /// ended. An open proposal with no clock and a direct change say
     /// nothing more.
     static func rowLine(_ proposal: Proposal, now: Date = Date()) -> String? {
+        if proposal.isSenseCheck { return SenseRules.rowLine(proposal, now: now) }
         if proposal.state == "awaiting_admin" { return "waiting on the maintainer" }
         if proposal.status == "open" {
             return VoteRules.timeLeftRow(VoteRules.timeLeft(proposal.votingEndsAt, now: now))
         }
         if proposal.isDirectChange { return nil }
         return proposal.outcome.isEmpty ? nil : proposal.outcome
+    }
+    /// Who raised it, in the row's lower case: a question is asked, a
+    /// direct change applied, anything else simply by its author.
+    static func bylineWord(_ proposal: Proposal) -> String {
+        if proposal.isSenseCheck { return "asked by" }
+        return proposal.isDirectChange ? "applied by" : "by"
     }
     private var emptyMessage: String {
         if withheld { return "Proposals and decisions here are not public." }
