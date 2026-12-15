@@ -40,6 +40,12 @@ struct ProposalDetailView: View {
 
     @State private var voteBusy = false
     @State private var voteFailure: String?
+    /// The reject-reason sheet is up: this proposal asks a reject to say why.
+    @State private var reasoning = false
+    /// A sense check's answer on its way, and the server's sentence when one
+    /// was refused.
+    @State private var senseBusy = false
+    @State private var senseFailure: String?
     /// Where the vote card's buttons are, and where the list is, in the
     /// window. The bar at the foot stands in for the buttons while they are
     /// not on screen.
@@ -116,6 +122,9 @@ struct ProposalDetailView: View {
     // MARK: The screen
 
     var body: some View {
+        // The reader lets a rejecting voter's Reason row bring its comment
+        // into view: the discussion is further down this same list.
+        ScrollViewReader { scroller in
         List {
             // One Group so every section's rows take the card surface: the
             // modifier does not reach them from the List itself.
@@ -137,7 +146,7 @@ struct ProposalDetailView: View {
                         // where the proposal stands, not on what it says.
                         if mayWithdraw {
                             Button { confirmingWithdraw = true } label: {
-                                Text(withdrawBusy ? "Withdrawing…" : ProposalPosting.withdrawLabel)
+                                Text(withdrawBusy ? "Withdrawing…" : ProposalPosting.withdrawLabel(proposal))
                                     .font(Font.pw.subheadlineMedium).inkAction("arrow.uturn.backward")
                                     .frame(minHeight: 44).contentShape(Rectangle())
                             }
@@ -154,7 +163,9 @@ struct ProposalDetailView: View {
                 if let body = proposal.body, !body.isEmpty {
                     // As the web renders it: Markdown, a single return a
                     // line break — what the form's preview showed its author.
-                    Section { MarkdownText(source: body, base: quilt.url, hardBreaks: true) } header: { heading("Why this change") }
+                    Section { MarkdownText(source: body, base: quilt.url, hardBreaks: true) } header: {
+                        heading(proposal.isSenseCheck ? "The question" : "Why this change")
+                    }
                 }
                 if detail != nil, !(proposal.targetDoc ?? "").isEmpty, !DocumentAmending.isRulesDoc(proposal.targetDoc) {
                     DocumentChangesSection(proposal: proposal)
@@ -171,7 +182,9 @@ struct ProposalDetailView: View {
                     }
                 }
                 if detail != nil {
-                    if proposal.isElection {
+                    if proposal.isSenseCheck {
+                        if let sense = proposal.sense { senseSection(sense) }
+                    } else if proposal.isElection {
                         ElectionPanel(
                             proposal: proposal, api: api, acting: acting, signedOut: sameQuilt && session.me == nil,
                             isFollower: standing == .active(.follower), meID: meID,
@@ -182,7 +195,7 @@ struct ProposalDetailView: View {
                             openPerson: { person = $0 }
                         )
                     } else if VoteRules.showsVoteSection(proposal) {
-                        voteSection
+                        voteSection(scroller)
                     }
                     discussion
                 }
@@ -190,6 +203,7 @@ struct ProposalDetailView: View {
             }.listRows()
         }
         .groundedList()
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listFrame = $0 }
         .navigationTitle("Proposal").navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -209,7 +223,7 @@ struct ProposalDetailView: View {
             Button("Withdraw", role: .destructive) { withdraw() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(ProposalPosting.withdrawMessage)
+            Text(ProposalPosting.withdrawMessage(proposal))
         }
         .confirmationDialog(confirmingAct?.question ?? "", isPresented: confirmingActBinding, titleVisibility: .visible, presenting: confirmingAct) { act in
             Button(act.confirmLabel, role: act.destructive ? .destructive : nil) { perform(act) }
@@ -221,7 +235,15 @@ struct ProposalDetailView: View {
             Button("Delete", role: .destructive) { remove(comment) }
             Button("Cancel", role: .cancel) {}
         } message: { comment in
-            if let line = Discussion.deleteMessage(comment) { Text(line) }
+            if let line = Discussion.deleteMessage(comment, mine: Discussion.canEdit(comment, me: meID)) { Text(line) }
+        }
+        .sheet(isPresented: $reasoning) {
+            RejectReasonSheet(api: api, proposalID: proposal.id) {
+                await load()
+                await loadComments()
+            } unauthenticated: {
+                session.signedOut()
+            }
         }
         .signInGate($signingIn)
         .personDestination($person, quilt: quilt, close: close)
@@ -273,29 +295,13 @@ struct ProposalDetailView: View {
                     if let created = ProfileDate.day(proposal.createdAt) { Text(created).font(Font.pw.caption) }
                 }
                 .foregroundStyle(Color.pwTextMuted)
-                if let target = proposal.targetDoc, !target.isEmpty {
-                    // The document's own title where the payload carries it
-                    // (the web's `docLabel`), never a bare filename.
-                    let name = DocumentAmending.isRulesDoc(target) ? "the governance rules" : ((proposal.proposedTitle ?? "").isEmpty ? target : proposal.proposedTitle!)
-                    Label("\(proposal.isDirectChange ? "Change" : "Amendment") to \(name)", systemImage: "doc.text")
-                        .font(Font.pw.subheadline)
-                }
-                // A removal is the other proposal about a person, and says
-                // what it does instead of naming a nominee.
-                if let removal = proposal.removal, let name = proposal.targetUserName, !name.isEmpty {
-                    Label(removal.sentence(name), systemImage: "person.fill.xmark")
-                        .font(Font.pw.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("proposalRemoval")
-                } else if proposal.removal == nil, let nominee = proposal.targetUserName, !nominee.isEmpty {
-                    Label("Nominates \(nominee) for admin", systemImage: "person.badge.plus")
-                        .font(Font.pw.subheadline)
-                        .accessibilityIdentifier("proposalNominee")
-                }
-                if let removal = proposal.removal {
-                    Label(removal.label, systemImage: "tag").font(Font.pw.subheadline)
-                } else if let type = proposal.proposalType, !type.isEmpty, type != "other", !proposal.isElection {
-                    Label(type.capitalized, systemImage: "tag").font(Font.pw.subheadline)
+                if proposal.isSenseCheck {
+                    // What it is, where a proposal says what kind: a
+                    // question, touching no document and nobody.
+                    Label("Sense check", systemImage: "tag").font(Font.pw.subheadline)
+                        .accessibilityIdentifier("proposalSenseTag")
+                } else {
+                    typeLines
                 }
                 if detail == nil && error == nil && !notPublic {
                     ProgressView("Loading proposal…")
@@ -305,10 +311,40 @@ struct ProposalDetailView: View {
         }
     }
 
+    /// What a proposal touches and what kind it is: the document, the person
+    /// it is about, and its type.
+    @ViewBuilder private var typeLines: some View {
+        if let target = proposal.targetDoc, !target.isEmpty {
+            // The document's own title where the payload carries it
+            // (the web's `docLabel`), never a bare filename.
+            let name = DocumentAmending.isRulesDoc(target) ? "the governance rules" : ((proposal.proposedTitle ?? "").isEmpty ? target : proposal.proposedTitle!)
+            Label("\(proposal.isDirectChange ? "Change" : "Amendment") to \(name)", systemImage: "doc.text")
+                .font(Font.pw.subheadline)
+        }
+        // A removal is the other proposal about a person, and says
+        // what it does instead of naming a nominee.
+        if let removal = proposal.removal, let name = proposal.targetUserName, !name.isEmpty {
+            Label(removal.sentence(name), systemImage: "person.fill.xmark")
+                .font(Font.pw.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("proposalRemoval")
+        } else if proposal.removal == nil, let nominee = proposal.targetUserName, !nominee.isEmpty {
+            Label("Nominates \(nominee) for admin", systemImage: "person.badge.plus")
+                .font(Font.pw.subheadline)
+                .accessibilityIdentifier("proposalNominee")
+        }
+        if let removal = proposal.removal {
+            Label(removal.label, systemImage: "tag").font(Font.pw.subheadline)
+        } else if let type = proposal.proposalType, !type.isEmpty, type != "other", !proposal.isElection {
+            Label(type.capitalized, systemImage: "tag").font(Font.pw.subheadline)
+        }
+    }
+
     /// The election calendar opened an election, not a person (web ADR 109).
     private var byline: String? {
         if proposal.isElection { return "Opened by this patch’s election calendar" }
         guard let author = proposal.authorName, !author.isEmpty else { return nil }
+        if proposal.isSenseCheck { return "Asked by \(author)" }
         return "\(proposal.isDirectChange ? "Applied by" : "Proposed by") \(author)"
     }
 
@@ -327,7 +363,7 @@ struct ProposalDetailView: View {
         return !listFrame.insetBy(dx: 0, dy: 24).intersects(buttonsFrame)
     }
 
-    @ViewBuilder private var voteSection: some View {
+    @ViewBuilder private func voteSection(_ scroller: ScrollViewProxy) -> some View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 TallyBar(proposal: proposal)
@@ -367,7 +403,7 @@ struct ProposalDetailView: View {
             if VoteRules.isVoting(proposal) && proposal.canVote != true {
                 outsiderLine
             }
-            voters
+            voters(scroller)
         } header: {
             heading(proposal.advisory == true ? "Advisory vote" : "Vote")
         }
@@ -393,9 +429,17 @@ struct ProposalDetailView: View {
         }
     }
 
-    @ViewBuilder private var voters: some View {
-        let list = proposal.voters ?? []
-        if !list.isEmpty {
+    /// The record of who voted, or, where the names are kept back from this
+    /// reader, the sentence that says why in its place. The tally above
+    /// already says how many, so nothing stands in for the rows.
+    @ViewBuilder private func voters(_ scroller: ScrollViewProxy) -> some View {
+        let list = VoteRules.listedVoters(proposal)
+        if let note = VoteRules.voterNamesNote(proposal) {
+            Text(note)
+                .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("voterNamesNote")
+        } else if !list.isEmpty {
             Button { withAnimation { showVoters.toggle() } } label: {
                 Text("\(showVoters ? "Hide" : "Show") voters (\(list.count))").font(Font.pw.subheadlineMedium)
                     .frame(minHeight: 44).contentShape(Rectangle())
@@ -416,6 +460,17 @@ struct ProposalDetailView: View {
                             .accessibilityElement(children: .combine)
                             .accessibilityIdentifier("voterRow")
                     }
+                    if let reason = reasonComment(for: ballot) {
+                        Button {
+                            withAnimation { scroller.scrollTo("comment-" + reason, anchor: .center) }
+                        } label: {
+                            Text("Reason").font(Font.pw.subheadlineMedium)
+                                .inkAction("text.bubble")
+                                .frame(minHeight: 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("voterReason")
+                    }
                 }
                 if list.contains(where: { !$0.isCounted }) {
                     Text("Not counted: cast by someone who has since left this patch or is no longer a member.")
@@ -424,6 +479,13 @@ struct ProposalDetailView: View {
                 }
             }
         }
+    }
+
+    /// The comment a rejecting voter's reason was posted as, where it is in
+    /// the thread this screen has read: a door that leads nowhere is not drawn.
+    private func reasonComment(for ballot: Ballot) -> String? {
+        guard ballot.value == "reject", let id = ballot.reasonCommentId, !id.isEmpty else { return nil }
+        return Discussion.rows(comments ?? []).contains { $0.comment.id == id } ? id : nil
     }
 
     private func voterLine(_ ballot: Ballot) -> some View {
@@ -465,8 +527,18 @@ struct ProposalDetailView: View {
     /// Changing a vote needs no confirmation: the filled button moving is
     /// the confirmation, and there is no toast. The proposal is read again
     /// after every vote, because a sole voter settles it inside the POST.
+    ///
+    /// A reject that must say why opens the reason sheet instead, before the
+    /// same-value check: a reader whose reason was deleted taps the filled
+    /// Reject to give a new one, as the web lets them.
     private func cast(_ value: VoteRules.Value) {
-        guard !voteBusy, VoteRules.myVote(proposal) != value else { return }
+        guard !voteBusy else { return }
+        if VoteRules.asksReason(proposal, for: value) {
+            voteFailure = nil
+            reasoning = true
+            return
+        }
+        guard VoteRules.myVote(proposal) != value else { return }
         voteBusy = true
         voteFailure = nil
         Task {
@@ -476,7 +548,13 @@ struct ProposalDetailView: View {
             } catch APIError.unauthenticated {
                 session.signedOut()
             } catch {
-                voteFailure = Self.sentence(error, fallback: "Your vote was not recorded.")
+                // The reason this screen counted on was deleted since it
+                // loaded: ask for one, as the web falls back to doing.
+                if value == .reject, Self.sentence(error, fallback: "").contains("needs a reason") {
+                    reasoning = true
+                } else {
+                    voteFailure = Self.sentence(error, fallback: "Your vote was not recorded.")
+                }
                 await load()
             }
             voteBusy = false
@@ -513,6 +591,103 @@ struct ProposalDetailView: View {
                 withdrawFailure = Self.sentence(error, fallback: "Failed to withdraw")
                 await load()
             }
+        }
+    }
+
+    // MARK: A sense check
+
+    /// The question's own card (web `SenseCheck`): the three answers for a
+    /// reader who may give one, the counts as shares of those who answered,
+    /// and the line that says nothing is decided. No green and no red, and
+    /// no tally: none of the three answers is a yes or a no.
+    @ViewBuilder private func senseSection(_ sense: SenseCheck) -> some View {
+        let canAnswer = acting && sense.canAnswer
+        let mine = SenseRules.myAnswer(sense)
+        Section {
+            if canAnswer {
+                SenseButtons(current: mine, busy: senseBusy, answer: answer)
+                    .padding(.vertical, 4)
+                if mine != nil {
+                    Button { takeBack() } label: {
+                        Text("Take back my answer").font(Font.pw.subheadlineMedium)
+                            .inkAction("arrow.uturn.backward")
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(senseBusy)
+                    .accessibilityIdentifier("senseTakeBack")
+                }
+            }
+            if let line = SenseRules.youAnswered(sense) {
+                Text(line).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
+                    .accessibilityIdentifier("senseYouAnswered")
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(SenseRules.Answer.allCases) { answer in
+                    SenseCountRow(label: answer.label, count: SenseRules.count(answer, in: sense),
+                                  share: SenseRules.share(SenseRules.count(answer, in: sense), of: sense.answered))
+                        .accessibilityIdentifier("senseCount-" + answer.rawValue)
+                }
+            }
+            .padding(.vertical, 4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(SenseRules.answeredLine(sense)).font(Font.pw.footnote).foregroundStyle(Color.pwText)
+                    .accessibilityIdentifier("senseAnswered")
+                Text("Nothing is decided by a sense check.").font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                    .accessibilityIdentifier("senseDecidesNothing")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if let senseFailure { refusal(senseFailure, id: "senseFailure") }
+            if sense.open && !canAnswer { senseOutsiderLine }
+        } header: {
+            heading("Sense check").accessibilityIdentifier("senseSection")
+        }
+    }
+
+    /// The vote section's quiet door, worded for a question: signed out, a
+    /// way in; a follower, one sentence. Nobody else is told anything.
+    @ViewBuilder private var senseOutsiderLine: some View {
+        if sameQuilt && session.me == nil {
+            Button { signingIn = true } label: {
+                Text("Sign in to answer").font(Font.pw.subheadlineMedium)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .inkAction("person.badge.key")
+            .accessibilityIdentifier("signInToAnswer")
+        } else if standing == .active(.follower) {
+            Text("Become a member to answer.")
+                .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                .accessibilityIdentifier("becomeAMemberToAnswer")
+        }
+    }
+
+    /// As a vote is cast: no confirmation and no toast, the filled button
+    /// moving is the answer, and the page is read again. A sense check that
+    /// closed meanwhile then redraws closed.
+    private func answer(_ answer: SenseRules.Answer) {
+        guard !senseBusy, proposal.sense.flatMap(SenseRules.myAnswer) != answer else { return }
+        senseCall(fallback: "Could not save your answer") { try await api.answerSense(proposal: proposal.id, answer) }
+    }
+
+    private func takeBack() {
+        guard !senseBusy else { return }
+        senseCall(fallback: "Could not take your answer back") { try await api.takeBackSenseAnswer(proposal: proposal.id) }
+    }
+
+    private func senseCall(fallback: String, _ act: @escaping () async throws -> Void) {
+        senseBusy = true
+        senseFailure = nil
+        Task {
+            do {
+                try await act()
+            } catch APIError.unauthenticated {
+                session.signedOut()
+            } catch {
+                senseFailure = Self.sentence(error, fallback: fallback)
+            }
+            await load()
+            senseBusy = false
         }
     }
 
@@ -593,7 +768,9 @@ struct ProposalDetailView: View {
             if comments != nil && items.isEmpty {
                 Text("No comments yet.").font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
             }
-            ForEach(Discussion.rows(items)) { row in commentCard(row) }
+            ForEach(Discussion.rows(items)) { row in
+                commentCard(row).id("comment-" + row.comment.id)
+            }
             if canDiscuss { composer }
         } header: {
             heading(comments == nil ? "Discussion" : "Discussion (\(Discussion.count(items)))")
@@ -639,6 +816,12 @@ struct ProposalDetailView: View {
                 Text(comment.author).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
                 Spacer(minLength: 8)
                 Text(NotificationTime.ago(comment.createdAt)).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                // Said on the comment itself, so a reader of the thread
+                // knows this is a reject speaking and not only an opinion.
+                if comment.voteReason == true {
+                    Text("Reason for rejecting").font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                        .accessibilityIdentifier("commentReasonTag")
+                }
             }
             if editing == comment.id {
                 inlineField("Edit your comment", text: $editText, id: "commentEditField")
@@ -955,6 +1138,179 @@ struct VoteButtons: View {
             .accessibilityLabel(title)
             .accessibilityValue(filled ? "Your vote" : "")
             .accessibilityIdentifier(identified ? value.identifier : "bar-" + value.identifier)
+        }
+    }
+}
+
+/// A sense check's three answers, laid out as the vote buttons are: a row
+/// where they fit, a stack where they do not. The reader's answer is the
+/// filled one; tapping it again does nothing. There is no past tense for a
+/// question, so the words never change.
+struct SenseButtons: View {
+    let current: SenseRules.Answer?
+    let busy: Bool
+    let answer: (SenseRules.Answer) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { buttons }
+            VStack(spacing: 8) { buttons }
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        ForEach(SenseRules.Answer.allCases) { value in
+            let filled = current == value
+            Button { answer(value) } label: {
+                Group {
+                    if busy { ProgressView().tint(filled ? Color.pwOnAccent : Color.pwText) }
+                    else { Text(value.label).font(Font.pw.subheadlineSemibold).lineLimit(1).fixedSize() }
+                }
+                .foregroundStyle(filled ? Color.pwOnAccent : Color.pwText)
+                .frame(maxWidth: .infinity, minHeight: 30)
+            }
+            .modifier(VoteButtonStyle(filled: filled))
+            .controlSize(.large)
+            .disabled(busy)
+            .accessibilityLabel(value.label)
+            .accessibilityValue(filled ? "Your answer" : "")
+            .accessibilityIdentifier(value.identifier)
+        }
+    }
+}
+
+/// One answer's count: its words, a muted bar as long as its share of those
+/// who answered, and the number. Large type stacks the bar under the words.
+private struct SenseCountRow: View {
+    let label: String
+    let count: Int
+    let share: Double
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Text(label).font(Font.pw.subheadline).foregroundStyle(Color.pwText).fixedSize()
+                bar
+                number
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(label).font(Font.pw.subheadline).foregroundStyle(Color.pwText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    number
+                }
+                bar
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label), \(count)")
+    }
+
+    private var number: some View {
+        Text("\(count)").font(Font.pw.subheadline.monospacedDigit()).foregroundStyle(Color.pwText)
+    }
+
+    private var bar: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.pwBorder)
+                Capsule().fill(Color.pwTextMuted).frame(width: geometry.size.width * share)
+            }
+        }
+        .frame(minWidth: 60, maxWidth: .infinity)
+        .frame(height: 6)
+    }
+}
+
+/// "Reject", asked for where a reject on this proposal must say why (web
+/// v0.43.0). The reason is posted in the discussion as the reject's own
+/// comment, so the sheet says so before it is sent.
+struct RejectReasonSheet: View {
+    let api: PatchworkAPI
+    let proposalID: String
+    /// The vote is in: the proposal and its thread are read again.
+    let done: () async -> Void
+    let unauthenticated: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = ""
+    @State private var sending = false
+    @State private var failure: String?
+    @FocusState private var focused: Bool
+
+    private var left: Int { VoteRules.reasonCharactersLeft(reason) }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Why you are rejecting").font(Font.pw.footnoteSemibold).foregroundStyle(Color.pwTextMuted)
+                        TextField("", text: $reason, axis: .vertical)
+                            .lineLimit(4...10)
+                            .fieldStyle()
+                            .focused($focused)
+                            .accessibilityLabel("Why you are rejecting")
+                            .accessibilityIdentifier("rejectReasonField")
+                            .onChange(of: reason) { _, _ in failure = nil }
+                        Text("On this proposal one reject defeats it. Your reason is posted in the discussion.")
+                            .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("rejectReasonNote")
+                        if left <= 200 {
+                            Text("\(left) characters left").font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                        }
+                        if let failure {
+                            Label { Text(failure).font(Font.pw.footnote) } icon: {
+                                Image(systemName: "exclamationmark.circle").font(Font.pw.footnote)
+                            }
+                            .foregroundStyle(Color.pwText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("rejectReasonFailure")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRows()
+            }
+            .groundedList()
+            .navigationTitle("Reject")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(sending) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { send() } label: {
+                        if sending { ProgressView() } else { Text("Reject").foregroundStyle(ready ? Color.pwDestructive : Color.pwTextMuted) }
+                    }
+                    .disabled(!ready)
+                    .accessibilityIdentifier("rejectReasonSend")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .interactiveDismissDisabled(sending)
+        .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focused = true } }
+    }
+
+    private var ready: Bool { !sending && VoteRules.reasonReady(reason) }
+
+    private func send() {
+        guard ready else { return }
+        sending = true
+        failure = nil
+        let text = reason
+        Task {
+            do {
+                try await api.vote(proposal: proposalID, value: .reject, reason: text)
+                dismiss()
+                await done()
+            } catch APIError.unauthenticated {
+                dismiss()
+                unauthenticated()
+            } catch {
+                failure = ProposalDetailView.sentence(error, fallback: "Your vote was not recorded.")
+            }
+            sending = false
         }
     }
 }

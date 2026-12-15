@@ -418,7 +418,9 @@ struct Dashboard: View {
         for row in rows.managing + rows.member {
             let query = [URLQueryItem(name: "status", value: "open"), URLQueryItem(name: "limit", value: "20")]
             if let page: ProposalPage = try? await session.api.get("nodes/\(row.slug)/proposals", query: query) {
-                let items = page.items ?? []
+                // A sense check is a question, not a proposal waiting on
+                // anybody, so it is not counted among the open ones.
+                let items = (page.items ?? []).filter { !$0.isSenseCheck }
                 if !items.isEmpty {
                     open[row.slug] = Badge(count: items.count, more: page.nextCursor?.isEmpty == false)
                 }

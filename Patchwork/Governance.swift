@@ -42,6 +42,11 @@ struct Ballot: Decodable, Hashable {
     var value: String? = nil
     /// Absent on a payload older than the field, whose rows all counted.
     var counted: Bool? = nil
+    /// A removal vote's names are kept back from this reader (web v0.43.0):
+    /// the entry stands for one counted ballot, and says nothing of whose.
+    var withheld: Bool? = nil
+    /// The comment a reject was posted with, while it exists.
+    var reasonCommentId: String? = nil
     var name: String {
         let display = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !display.isEmpty { return display }
@@ -85,6 +90,9 @@ struct ProposalComment: Decodable, Identifiable, Hashable {
     /// The reader has blocked the author: the body is withheld, and the
     /// comment keeps its place and its replies.
     var hiddenByBlock: Bool? = nil
+    /// Posted as the reason for a reject (web v0.43.0). Deleting it leaves
+    /// the reject standing, without its reason.
+    var voteReason: Bool? = nil
     var hidden: Bool { hiddenByBlock == true }
     var author: String {
         let name = (authorName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -140,7 +148,10 @@ enum VoteRules {
         }
     }
 
-    static func isVoting(_ proposal: Proposal) -> Bool { effectiveState(proposal) == "voting" }
+    /// A sense check is never a vote, whatever its state says: each gate
+    /// below asks this as well, so a payload missing `state` cannot draw a
+    /// ballot on a question.
+    static func isVoting(_ proposal: Proposal) -> Bool { !proposal.isSenseCheck && effectiveState(proposal) == "voting" }
 
     // MARK: Time left
 
@@ -195,6 +206,7 @@ enum VoteRules {
     /// the state and, for an election, its phase. "Cast your vote below." is
     /// said only where there is a vote below.
     static func banner(_ proposal: Proposal, now: Date = Date()) -> String? {
+        if proposal.isSenseCheck { return SenseRules.banner(proposal, now: now) }
         let state = effectiveState(proposal)
         let phase = proposal.electionPhase ?? ""
         if phase == "nominating" {
@@ -242,6 +254,7 @@ enum VoteRules {
 
     /// Whether the page holds a vote this reader can cast right now.
     static func castsBelow(_ proposal: Proposal, now: Date = Date()) -> Bool {
+        if proposal.isSenseCheck { return false }
         if proposal.isElection { return ballotOpen(proposal, now: now) }
         return proposal.canVote == true && isVoting(proposal)
     }
@@ -264,22 +277,66 @@ enum VoteRules {
     /// The vote section at all: not an election, not a direct change, and a
     /// tally worth showing.
     static func showsVoteSection(_ proposal: Proposal) -> Bool {
-        !proposal.isElection && !proposal.isDirectChange && showsTally(proposal)
+        !proposal.isSenseCheck && !proposal.isElection && !proposal.isDirectChange && showsTally(proposal)
     }
 
     /// The three buttons: the server says the reader may vote, and there is
     /// a vote open to cast.
     static func showsButtons(_ proposal: Proposal) -> Bool {
-        proposal.canVote == true && isVoting(proposal) && !proposal.isElection
+        !proposal.isSenseCheck && proposal.canVote == true && isVoting(proposal) && !proposal.isElection
     }
 
     static func soleVoter(_ proposal: Proposal) -> Bool {
-        isVoting(proposal) && proposal.canVote == true && proposal.advisory != true && proposal.eligibleVoters == 1
+        !proposal.isSenseCheck && isVoting(proposal) && proposal.canVote == true && proposal.advisory != true && proposal.eligibleVoters == 1
     }
 
     /// The reader's current vote, where they have one.
     static func myVote(_ proposal: Proposal) -> Value? {
         Value(rawValue: (proposal.myVote ?? "").trimmingCharacters(in: .whitespaces))
+    }
+
+    // MARK: A reject that says why
+
+    /// Whether casting this value first asks for a reason (web v0.43.0): a
+    /// reject, where the frozen terms ask for one, from a reader who holds
+    /// no live reason already. Never anything else: the server ignores a
+    /// reason on any other vote, so offering a field there would mislead.
+    static func asksReason(_ proposal: Proposal, for value: Value) -> Bool {
+        value == .reject && proposal.rejectNeedsReason == true && (proposal.myReasonCommentId ?? "").isEmpty
+    }
+
+    /// Counted in runes, as the server counts it.
+    static let reasonLimit = 2000
+
+    static func reasonCharactersLeft(_ reason: String) -> Int { reasonLimit - reason.unicodeScalars.count }
+
+    /// A reason the server will take: something once trimmed, and no longer
+    /// than the limit.
+    static func reasonReady(_ reason: String) -> Bool {
+        let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed.unicodeScalars.count <= reasonLimit
+    }
+
+    // MARK: Names kept back
+
+    /// The sentence that stands in place of the voter list where the names
+    /// are kept back from this reader (web `VoteSection`). Nil where the
+    /// list is drawn as it always was.
+    static func voterNamesNote(_ proposal: Proposal) -> String? {
+        switch proposal.voterNames {
+        case "after_close": return "Names are shown when voting closes."
+        case "withdrawn": return "This vote was withdrawn, so names are not shown."
+        case "room_only": return "Names on this vote are shown to the patch's members."
+        case "never": return "You won't see names on a vote about you."
+        default: return nil
+        }
+    }
+
+    /// The ballots the voter list may draw as rows. A server that marks
+    /// entries withheld without saying why has still kept the names back,
+    /// so those entries are left out rather than drawn as "Someone".
+    static func listedVoters(_ proposal: Proposal) -> [Ballot] {
+        (proposal.voters ?? []).filter { $0.withheld != true }
     }
 
     /// The fraction of the bar each value fills. Abstentions are part of the
@@ -379,6 +436,7 @@ enum VoteRules {
     /// Nothing in the payload says "your vote is needed"; this is the
     /// contract's derivation of it.
     static func needsMyVote(_ proposal: Proposal) -> Bool {
+        if proposal.isSenseCheck { return false }
         if proposal.isElection {
             return proposal.electionPhase == "voting" && proposal.canVote == true
                 && !(proposal.candidates ?? []).contains { $0.approvedByMe == true }
@@ -578,10 +636,110 @@ enum Discussion {
 
     /// The confirmation's second line. There is no tombstone: a comment
     /// deleted takes its replies with it.
-    static func deleteMessage(_ comment: ProposalComment) -> String? {
+    ///
+    /// A comment posted as a reject's reason gets one more line: the reject
+    /// itself stays, now without its reason, and whoever is deleting should
+    /// know that before they do.
+    static func deleteMessage(_ comment: ProposalComment, mine: Bool = false) -> String? {
         let replies = comment.replies?.count ?? 0
-        if replies == 0 { return nil }
-        return replies == 1 ? "Its 1 reply goes with it." : "Its \(replies) replies go with it."
+        var lines: [String] = []
+        if replies > 0 { lines.append(replies == 1 ? "Its 1 reply goes with it." : "Its \(replies) replies go with it.") }
+        if comment.voteReason == true {
+            lines.append(mine ? "Your reject stays until you change your vote." : "Their reject stays.")
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: " ")
+    }
+}
+
+// MARK: - Sense checks
+
+/// A sense check (web v0.43.0, ADR 2026-12-07) asks the members a question
+/// and decides nothing. It is a proposal row with no ballot, so every rule
+/// here keeps it from reading as a vote: no tally, no approve or reject, no
+/// "Voting". The counts are a share of the people who answered, and nothing
+/// ever names who answered what.
+enum SenseRules {
+    enum Answer: String, CaseIterable, Identifiable {
+        case good, better, rethink
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .good: return "Looks good"
+            case .better: return "Could be better"
+            case .rethink: return "Needs a rethink"
+            }
+        }
+        var identifier: String {
+            switch self {
+            case .good: return "senseGood"
+            case .better: return "senseBetter"
+            case .rethink: return "senseRethink"
+            }
+        }
+    }
+
+    /// Open while sounding; closed once its clock has run out and it is
+    /// `sounded`; withdrawn when its author or an admin took it back. A
+    /// payload with no `state` falls back to `status`, which is open or not.
+    static func rowWord(_ proposal: Proposal) -> String {
+        let state = (proposal.state ?? "").trimmingCharacters(in: .whitespaces)
+        if state == "sounding" || (state.isEmpty && proposal.status == "open") { return "open" }
+        if state == "sounded" { return "closed" }
+        return "withdrawn"
+    }
+
+    static func isOpen(_ proposal: Proposal) -> Bool { rowWord(proposal) == "open" }
+
+    /// "3d left" on an open one, or "closing" once its clock has run out and
+    /// the sweep has not yet closed it. A closed one says nothing more: its
+    /// badge has said it.
+    static func rowLine(_ proposal: Proposal, now: Date = Date()) -> String? {
+        guard isOpen(proposal) else { return nil }
+        switch VoteRules.timeLeft(proposal.votingEndsAt, now: now) {
+        case nil: return nil
+        case .ended: return "closing"
+        case let left: return VoteRules.timeLeftShort(left).map { "\($0) left" }
+        }
+    }
+
+    /// The banner's sentence (web `ProposalStatusBanner`). Nothing is
+    /// "ended" on a question the way a vote ends, so it has its own clock.
+    static func banner(_ proposal: Proposal, now: Date = Date()) -> String? {
+        switch rowWord(proposal) {
+        case "open":
+            switch VoteRules.timeLeft(proposal.votingEndsAt, now: now) {
+            case nil: return "Sense check. Nothing is decided by it."
+            case .ended: return "Sense check. The time is up. Nothing is decided by it."
+            case let left: return "Sense check. \(VoteRules.timeLeftSentence(left) ?? ""). Nothing is decided by it."
+            }
+        case "closed": return "This sense check has closed. Nothing was decided."
+        default: return "Withdrawn by the author."
+        }
+    }
+
+    /// The bar's length: a share of the people who answered, so the longest
+    /// is never read as a verdict against a number nobody set.
+    static func share(_ count: Int, of answered: Int) -> Double {
+        guard answered > 0 else { return 0 }
+        return min(1, max(0, Double(count) / Double(answered)))
+    }
+
+    static func count(_ answer: Answer, in sense: SenseCheck) -> Int {
+        switch answer {
+        case .good: return sense.good
+        case .better: return sense.better
+        case .rethink: return sense.rethink
+        }
+    }
+
+    static func answeredLine(_ sense: SenseCheck) -> String { "\(sense.answered) of \(sense.members) members answered" }
+
+    static func myAnswer(_ sense: SenseCheck) -> Answer? { Answer(rawValue: sense.myAnswer ?? "") }
+
+    /// Said once it has closed, to a reader who answered.
+    static func youAnswered(_ sense: SenseCheck) -> String? {
+        guard !sense.open, let mine = myAnswer(sense) else { return nil }
+        return "You answered: \(mine.label)."
     }
 }
 
@@ -613,7 +771,13 @@ struct CommentBody: Encodable, Equatable {
     private enum CodingKeys: String, CodingKey { case body, parentId = "parent_id" }
 }
 
-private struct VoteBody: Encodable { let value: String }
+/// `POST proposals/{id}/vote`. A reason travels only with a reject that
+/// needs one; nil is left out of the body altogether.
+struct VoteBody: Encodable, Equatable {
+    let value: String
+    var reason: String? = nil
+}
+private struct SenseAnswerBody: Encodable { let answer: String }
 private struct EmojiBody: Encodable { let emoji: String }
 private struct EditBody: Encodable { let body: String }
 
@@ -621,8 +785,19 @@ extension PatchworkAPI {
     /// `POST proposals/{id}/vote`. The answer is not read: the proposal is
     /// asked for again after every vote, because a sole voter's ballot
     /// settles it inside this very request.
-    func vote(proposal id: String, value: VoteRules.Value) async throws {
-        try await postVoid("proposals/\(id)/vote", body: VoteBody(value: value.rawValue))
+    func vote(proposal id: String, value: VoteRules.Value, reason: String? = nil) async throws {
+        let trimmed = reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await postVoid("proposals/\(id)/vote", body: VoteBody(value: value.rawValue, reason: (trimmed ?? "").isEmpty ? nil : trimmed))
+    }
+
+    /// `PUT proposals/{id}/sense-answer`. The answer carries the new counts,
+    /// and is not read: the proposal is asked for again, as after a vote.
+    func answerSense(proposal id: String, _ answer: SenseRules.Answer) async throws {
+        try await sendVoid("PUT", "proposals/\(id)/sense-answer", body: SenseAnswerBody(answer: answer.rawValue))
+    }
+
+    func takeBackSenseAnswer(proposal id: String) async throws {
+        try await deleteVoid("proposals/\(id)/sense-answer")
     }
 
     func castBallot(proposal id: String, candidateIDs: some Collection<String>, abstain: Bool) async throws {
