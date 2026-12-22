@@ -49,6 +49,11 @@ final class PatchAdminTests: XCTestCase {
         XCTAssertFalse(PatchAdmin.mayRemove(follower, me: "me"), "followers are not on the member roster")
         XCTAssertFalse(PatchAdmin.mayRemove(banned, me: "me"), "can only ban active members")
         XCTAssertFalse(PatchAdmin.mayRemove(nameless, me: "me"), "no id, no path")
+        // A follower can follow again at once, so a follower can only be banned.
+        XCTAssertTrue(PatchAdmin.mayBan(follower, me: "me"))
+        XCTAssertTrue(PatchAdmin.mayBan(member, me: "me"))
+        XCTAssertFalse(PatchAdmin.mayBan(me, me: "me"))
+        XCTAssertFalse(PatchAdmin.mayBan(banned, me: "me"))
     }
 
     // MARK: Decoding
@@ -142,8 +147,22 @@ final class PatchAdminTests: XCTestCase {
     func testEachActSendsTheServersStatus() throws {
         XCTAssertEqual(try json(PatchAdmin.MemberAct.approve.body), #"{"status":"active"}"#)
         XCTAssertEqual(try json(PatchAdmin.MemberAct.reject.body), #"{"status":"left"}"#)
-        XCTAssertEqual(try json(PatchAdmin.MemberAct.remove.body), #"{"status":"banned"}"#, "Remove is a ban")
-        XCTAssertEqual(try json(PatchAdmin.MemberAct.reinstate.body), #"{"status":"left"}"#, "the same word as reject, on a banned row")
+        XCTAssertEqual(try json(PatchAdmin.MemberAct.remove.body), #"{"status":"removed"}"#, "Remove is no longer a ban (web v0.37.0)")
+        XCTAssertEqual(try json(PatchAdmin.MemberAct.ban(until: nil).body), #"{"status":"banned"}"#, "a ban with no end sends no end")
+        XCTAssertEqual(try json(PatchAdmin.MemberAct.liftBan.body), #"{"status":"left"}"#, "the same word as reject, on a banned row")
+    }
+
+    func testABanThatEndsSendsTheStartOfTheChosenDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = newYork
+        let afternoon = PatchworkEvent.parseDate("2027-03-01T19:30:00Z")!
+        // 2:30 pm in New York on 1 March: the day starts at 5 am UTC.
+        XCTAssertEqual(PatchAdmin.banUntil(afternoon, calendar: calendar), "2027-03-01T05:00:00Z")
+        // The act reads the reader's own calendar, so its body is that day's
+        // start wherever the test runs.
+        let sent = PatchAdmin.banUntil(afternoon)
+        XCTAssertEqual(try json(PatchAdmin.MemberAct.ban(until: afternoon).body), #"{"banned_until":"\#(sent)","status":"banned"}"#)
+        XCTAssertNotEqual(PatchAdmin.MemberAct.ban(until: nil), .ban(until: afternoon))
     }
 
     func testAReviewCarriesANoteOnlyWhenDecliningWithOne() throws {
@@ -174,18 +193,74 @@ final class PatchAdminTests: XCTestCase {
     func testTheActsAreSaidInTheWebsWords() {
         XCTAssertEqual(PatchAdmin.MemberAct.approve.done, "Member approved")
         XCTAssertEqual(PatchAdmin.MemberAct.reject.done, "Request rejected")
-        XCTAssertEqual(PatchAdmin.MemberAct.remove.done, "Member removed")
-        XCTAssertEqual(PatchAdmin.MemberAct.reinstate.done, "Member reinstated")
+        XCTAssertEqual(PatchAdmin.MemberAct.remove.done, "Removed")
+        XCTAssertEqual(PatchAdmin.MemberAct.ban(until: nil).done, "Banned")
+        XCTAssertEqual(PatchAdmin.MemberAct.liftBan.done, "Ban lifted")
         XCTAssertEqual(PatchAdmin.MemberAct.reject.failed, "Failed to reject member")
+        XCTAssertEqual(PatchAdmin.MemberAct.remove.failed, "Failed to remove")
+        XCTAssertEqual(PatchAdmin.MemberAct.ban(until: nil).failed, "Failed to ban")
+        XCTAssertEqual(PatchAdmin.MemberAct.liftBan.failed, "Failed to lift the ban")
+        XCTAssertEqual(PatchAdmin.MemberAct.liftBan.title, "Lift ban")
         XCTAssertTrue(PatchAdmin.MemberAct.reject.destructive)
+        XCTAssertTrue(PatchAdmin.MemberAct.ban(until: nil).destructive)
         XCTAssertFalse(PatchAdmin.MemberAct.approve.destructive)
+        XCTAssertFalse(PatchAdmin.MemberAct.liftBan.destructive, "lifting a ban is the safe direction")
         XCTAssertTrue(PatchAdmin.MemberAct.reject.consequence("Tom").contains("isn’t told"), "the server notifies nobody of a rejection")
+        XCTAssertEqual(PatchAdmin.MemberAct.remove.consequence("Lena"),
+                       "Lena is told they were removed, and can rejoin the way anyone joins this patch.")
+        XCTAssertEqual(PatchAdmin.MemberAct.ban(until: nil).consequence("Lena"),
+                       "Lena is told they were banned, and can’t join, follow or ask to join while the ban lasts.")
+    }
+
+    func testTheConsequenceFitsThePerson() {
+        let follower = PatchMember(id: "m1", userId: "u1", username: "sol", displayName: "Sol", avatarUrl: nil, role: "follower")
+        let member = PatchMember(id: "m2", userId: "u2", username: "tom", displayName: "Tom", avatarUrl: nil, role: "member")
+        XCTAssertEqual(PatchAdmin.MemberAct.reject.consequence(for: follower),
+                       "Sol isn’t told, and can ask to join again later. Rejecting the request leaves them following.")
+        XCTAssertEqual(PatchAdmin.MemberAct.reject.consequence(for: member), PatchAdmin.MemberAct.reject.consequence("Tom"))
+        var held = member
+        held.interimProposalId = "p9"
+        XCTAssertEqual(PatchAdmin.MemberAct.liftBan.consequence(for: held), "Tom is back as they were. The vote keeps running.")
+        XCTAssertTrue(PatchAdmin.MemberAct.liftBan.consequence(for: member).contains("Lifting the ban doesn’t make them a member."))
+    }
+
+    func testRemovalIsAVoteWhereTheMembersVoteOnProposalsHere() {
+        XCTAssertTrue(PatchAdmin.removalByVote(GovernanceRules(decisionMethod: "majority", proposalVenue: "patchwork")), "Collaborative")
+        XCTAssertTrue(PatchAdmin.removalByVote(GovernanceRules(decisionMethod: "consensus")), "Formal; no venue is Patchwork's")
+        XCTAssertFalse(PatchAdmin.removalByVote(GovernanceRules(decisionMethod: "admin", proposalVenue: "patchwork")), "Minimal and Casual")
+        XCTAssertFalse(PatchAdmin.removalByVote(GovernanceRules(decisionMethod: "majority", proposalVenue: "elsewhere")),
+                       "a patch that decides at its meetings has no vote here to hold")
+        XCTAssertFalse(PatchAdmin.removalByVote(nil), "rules not read are no answer")
+
+        let voting = GovernanceRules(decisionMethod: "majority")
+        let ruled = GovernanceRules(decisionMethod: "admin")
+        XCTAssertEqual(PatchAdmin.removalNote(rules: voting, membershipPolicy: "open"),
+                       "This patch decides removals by vote. Proposing one lets an admin ban the person at once while the members vote.")
+        XCTAssertEqual(PatchAdmin.removalNote(rules: ruled, membershipPolicy: "open"),
+                       "This patch is open, so someone removed can rejoin right away. Ban them to keep them out.")
+        XCTAssertNil(PatchAdmin.removalNote(rules: ruled, membershipPolicy: "approval_required"))
+        XCTAssertNil(PatchAdmin.removalNote(rules: nil, membershipPolicy: "open"))
+    }
+
+    func testABannedRowSaysWhyAndForHowLong() throws {
+        let page = try decoder().decode(MemberPage.self, from: Data("""
+        {"items":[
+        {"id":"a","user_id":"u1","role":"member","status":"banned","interim_proposal_id":"p9","username":"hana"},
+        {"id":"b","user_id":"u2","role":"follower","status":"banned","banned_until":"2027-03-01T05:00:00Z","username":"dot"},
+        {"id":"c","user_id":"u3","role":"member","status":"banned","username":"max"}
+        ],"member_count":2,"follower_count":1}
+        """.utf8))
+        let rows = try XCTUnwrap(page.items)
+        XCTAssertEqual(PatchAdmin.banNote(rows[0]), .whileVoting(proposalId: "p9"))
+        XCTAssertEqual(PatchAdmin.banNote(rows[0]).text, "while the members vote")
+        XCTAssertEqual(PatchAdmin.banNote(rows[1]).text, "until \(ProfileDate.day("2027-03-01T05:00:00Z")!)")
+        XCTAssertEqual(PatchAdmin.banNote(rows[2]).text, "Banned")
     }
 
     func testTheServersRefusalIsWhatIsShown() {
-        let lastAdmin = APIError.message("cannot ban the last admin", status: 409)
-        XCTAssertEqual(ProposalDetailView.sentence(lastAdmin, fallback: PatchAdmin.MemberAct.remove.failed), "Cannot ban the last admin")
-        XCTAssertEqual(ProposalDetailView.sentence(APIError.status(500), fallback: PatchAdmin.MemberAct.remove.failed), "Failed to remove member")
+        let lastAdmin = APIError.message("cannot remove the last admin", status: 409)
+        XCTAssertEqual(ProposalDetailView.sentence(lastAdmin, fallback: PatchAdmin.MemberAct.remove.failed), "Cannot remove the last admin")
+        XCTAssertEqual(ProposalDetailView.sentence(APIError.status(500), fallback: PatchAdmin.MemberAct.remove.failed), "Failed to remove")
     }
 
     func testCountsAndNotesReadAsSentences() {

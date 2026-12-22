@@ -93,6 +93,8 @@ final class GovernanceAuthoringTests: XCTestCase {
         XCTAssertTrue(ProposalPosting.mayNominate(rules: meritocratic, seats: [], isPatchAdmin: true))
         XCTAssertEqual(ProposalPosting.kinds(mayNominate: true), [.action, .membership, .other], "the web's order")
         XCTAssertEqual(ProposalPosting.kinds(mayNominate: false), [.action, .other])
+        XCTAssertEqual(ProposalPosting.kinds(mayNominate: true, mayRemove: true), [.action, .membership, .removal, .other])
+        XCTAssertEqual(ProposalPosting.kinds(mayNominate: false, mayRemove: true), [.action, .removal, .other])
         XCTAssertFalse(ProposalPosting.mayNominate(rules: meritocratic, seats: [], isPatchAdmin: false), "admins nominate")
         let elected = GovernanceRules(decisionMethod: "majority", leadershipModel: "elected", leadershipVenue: "patchwork")
         XCTAssertTrue(ProposalPosting.mayNominate(rules: elected, seats: [seat("a", vacant: false), seat("b", vacant: true)], isPatchAdmin: true))

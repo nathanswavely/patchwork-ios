@@ -26,6 +26,9 @@ struct InvitedPerson: Decodable, Identifiable, Hashable {
     let displayName: String?
     let avatarUrl: String?
     let invitedAt: String?
+    /// Whether they already follow the patch (web v0.37.0): the invitation
+    /// sits beside the follow. Nothing is drawn from it, as on the web.
+    var following: Bool? = nil
     var name: String {
         let display = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !display.isEmpty { return display }
@@ -113,14 +116,77 @@ enum PatchAdmin {
         isInstanceAdmin || runs(standing)
     }
 
-    /// Whether Remove is offered on a member's row. Never on the reader
-    /// themselves — the server refuses it ("cannot ban yourself"), where the
-    /// web draws the button anyway — and never on a row that is not an
-    /// active member or admin, which is all the server bans.
+    /// Whether Remove (or Propose removal) is offered on a member's row.
+    /// Never on the reader themselves — the server refuses it ("you can't
+    /// remove yourself; leave the patch instead") — and never on a row that
+    /// is not an active member or admin: a follower can follow again at
+    /// once, so a follower can only be banned.
     static func mayRemove(_ member: PatchMember, me: String?) -> Bool {
         guard let userId = member.userId, !userId.isEmpty, userId != me else { return false }
         guard member.status == nil || member.status == "active" else { return false }
         return member.role == "member" || member.role == "admin"
+    }
+
+    /// Whether Ban is offered: as Remove, and on a follower too.
+    static func mayBan(_ member: PatchMember, me: String?) -> Bool {
+        guard let userId = member.userId, !userId.isEmpty, userId != me else { return false }
+        guard member.status == nil || member.status == "active" else { return false }
+        return member.role == "member" || member.role == "admin" || member.role == "follower"
+    }
+
+    /// Whether this patch removes its members and admins by vote (web
+    /// v0.37.0, the server's `removalByVote`): the members vote on its
+    /// proposals, here. An admin-decides patch and one that decides at its
+    /// meetings leave removal to an admin. Rules not read are no answer, and
+    /// the caller offers no removal act at all.
+    static func removalByVote(_ rules: GovernanceRules?) -> Bool {
+        guard let rules else { return false }
+        return !ProposalPosting.adminDecides(rules) && !ProposalPosting.decidesElsewhere(rules)
+    }
+
+    /// The line under the member list that says how removal works here: on
+    /// a voting patch, that it is a vote; on an open patch an admin rules,
+    /// that removing alone does not keep anybody out.
+    static func removalNote(rules: GovernanceRules?, membershipPolicy: String?) -> String? {
+        guard let rules else { return nil }
+        if removalByVote(rules) {
+            return "This patch decides removals by vote. Proposing one lets an admin ban the person at once while the members vote."
+        }
+        if membershipPolicy == "open" {
+            return "This patch is open, so someone removed can rejoin right away. Ban them to keep them out."
+        }
+        return nil
+    }
+
+    /// The furthest a ban can be set, in days (the server's cap).
+    static let maxBanDays = 3650
+
+    /// The end of a ban as the web sends it: the start of the chosen day,
+    /// where the reader is, as an instant.
+    static func banUntil(_ day: Date, calendar: Calendar = .current) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: calendar.startOfDay(for: day))
+    }
+
+    /// What a banned row says under the name: that the ban runs while a
+    /// removal is voted on, or when it ends, or only that it is a ban.
+    enum BanNote: Equatable {
+        case whileVoting(proposalId: String)
+        case until(String)
+        case open
+        var text: String {
+            switch self {
+            case .whileVoting: return "while the members vote"
+            case .until(let day): return "until \(day)"
+            case .open: return "Banned"
+            }
+        }
+    }
+    static func banNote(_ member: PatchMember) -> BanNote {
+        if let id = member.interimProposalId, !id.isEmpty { return .whileVoting(proposalId: id) }
+        if let day = ProfileDate.day(member.bannedUntil) { return .until(day) }
+        return .open
     }
 
     // MARK: Queries
@@ -135,18 +201,26 @@ enum PatchAdmin {
     // MARK: The four acts on a membership
 
     /// One `PATCH nodes/{slug}/members/{userId}` and everything said about
-    /// it. Rejecting and reinstating send the same body; the server tells
-    /// them apart by the row's state.
+    /// it. Rejecting and lifting a ban send the same body; the server tells
+    /// them apart by the row's state. Remove and Ban are two acts since web
+    /// v0.37.0: removing lets somebody back the way anyone joins, banning
+    /// keeps them out until the ban ends.
     enum MemberAct: Equatable {
-        case approve, reject, remove, reinstate
+        case approve, reject, remove
+        case ban(until: Date?)
+        case liftBan
         var status: String {
             switch self {
             case .approve: return "active"
-            case .reject, .reinstate: return "left"
-            case .remove: return "banned"
+            case .reject, .liftBan: return "left"
+            case .remove: return "removed"
+            case .ban: return "banned"
             }
         }
-        var body: StatusBody { StatusBody(status: status) }
+        var body: StatusBody {
+            if case .ban(let until?) = self { return StatusBody(status: status, bannedUntil: PatchAdmin.banUntil(until)) }
+            return StatusBody(status: status)
+        }
         /// The button, and the confirmation's button (the web's
         /// `ConfirmAction` labels).
         var title: String {
@@ -154,29 +228,52 @@ enum PatchAdmin {
             case .approve: return "Approve"
             case .reject: return "Reject"
             case .remove: return "Remove"
-            case .reinstate: return "Reinstate"
+            case .ban: return "Ban"
+            case .liftBan: return "Lift ban"
             }
         }
-        var destructive: Bool { self == .reject || self == .remove }
+        var destructive: Bool {
+            switch self {
+            case .reject, .remove, .ban: return true
+            case .approve, .liftBan: return false
+            }
+        }
         /// The web's toasts.
         var done: String {
             switch self {
             case .approve: return "Member approved"
             case .reject: return "Request rejected"
-            case .remove: return "Member removed"
-            case .reinstate: return "Member reinstated"
+            case .remove: return "Removed"
+            case .ban: return "Banned"
+            case .liftBan: return "Ban lifted"
             }
         }
         var failed: String {
             switch self {
             case .approve: return "Failed to approve member"
             case .reject: return "Failed to reject member"
-            case .remove: return "Failed to remove member"
-            case .reinstate: return "Failed to reinstate"
+            case .remove: return "Failed to remove"
+            case .ban: return "Failed to ban"
+            case .liftBan: return "Failed to lift the ban"
+            }
+        }
+        /// The line for this person: a follower's request rejected leaves
+        /// them following, and a ban an admin placed while a removal is
+        /// voted on lifts back to where they were.
+        func consequence(for member: PatchMember) -> String {
+            switch self {
+            case .reject where member.role == "follower":
+                return "\(consequence(member.name)) \(PatchAdmin.followsRejected)"
+            case .liftBan where !(member.interimProposalId ?? "").isEmpty:
+                return "\(member.name) is back as they were. The vote keeps running."
+            default:
+                return consequence(member.name)
             }
         }
         /// The line under the web's "Are you sure?": what the act does that
         /// the button cannot say — who is told, and what they can do next.
+        /// The web says only "Are you sure?"; these are the app's, from the
+        /// server's notifications.
         func consequence(_ name: String) -> String {
             switch self {
             case .approve:
@@ -184,14 +281,20 @@ enum PatchAdmin {
             case .reject:
                 return "\(name) isn’t told, and can ask to join again later."
             case .remove:
-                return "\(name) is told they were removed, and can’t rejoin unless an admin reinstates them."
-            case .reinstate:
-                return "\(name) is told, and can ask to join again. Reinstating doesn’t make them a member."
+                return "\(name) is told they were removed, and can rejoin the way anyone joins this patch."
+            case .ban:
+                return "\(name) is told they were banned, and can’t join, follow or ask to join while the ban lasts."
+            case .liftBan:
+                return "\(name) is told, and can come back the way anyone joins this patch. Lifting the ban doesn’t make them a member."
             }
         }
     }
 
-    struct StatusBody: Encodable, Equatable { let status: String }
+    /// `banned_until` goes only with a ban that ends.
+    struct StatusBody: Encodable, Equatable {
+        let status: String
+        var bannedUntil: String? = nil
+    }
 
     // MARK: Reviewing a suggestion
 
@@ -276,6 +379,9 @@ enum PatchAdmin {
     static let approvedTier = "Approving publishes a suggestion to everyone. To keep it to followers or members, edit the event once it’s approved."
     static let declineConsequence = "Declining deletes the suggestion from this quilt. Whoever suggested it is told it was declined, with your note if you write one."
     static let inviteHelp = "They’re notified and join only if they accept."
+    /// The web's tooltip on a request from a follower, said to VoiceOver.
+    static let followsHint = "Already follows this patch. Rejecting the request leaves them following."
+    static let followsRejected = "Rejecting the request leaves them following."
 
     // MARK: Where a request notification goes
 
@@ -299,6 +405,18 @@ extension PatchworkAPI {
     /// from a page of one (the web Dashboard's way).
     func memberTotal(slug: String, status: String) async throws -> Int {
         try await members(slug: slug, status: status, limit: 1).memberCount ?? 0
+    }
+    /// How many are banned. The banned listing holds every role, and counts
+    /// followers apart from members, so the two are added.
+    func bannedTotal(slug: String) async throws -> Int {
+        let page = try await members(slug: slug, status: "banned", limit: 1)
+        return (page.memberCount ?? 0) + (page.followerCount ?? 0)
+    }
+    /// A page of a patch's followers, for its admins (`role=follower`).
+    func followers(slug: String, after: String? = nil, limit: Int = 50) async throws -> MemberPage {
+        var query = [URLQueryItem(name: "role", value: "follower"), URLQueryItem(name: "limit", value: String(limit))]
+        if let after, !after.isEmpty { query.append(URLQueryItem(name: "after", value: after)) }
+        return try await get("nodes/\(slug)/members", query: query)
     }
     func setMember(slug: String, userId: String, _ act: PatchAdmin.MemberAct) async throws {
         let _: AdminAnswer = try await patch("nodes/\(slug)/members/\(userId)", body: act.body)

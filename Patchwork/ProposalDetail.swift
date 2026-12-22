@@ -280,12 +280,21 @@ struct ProposalDetailView: View {
                     Label("\(proposal.isDirectChange ? "Change" : "Amendment") to \(name)", systemImage: "doc.text")
                         .font(Font.pw.subheadline)
                 }
-                if let nominee = proposal.targetUserName, !nominee.isEmpty {
+                // A removal is the other proposal about a person, and says
+                // what it does instead of naming a nominee.
+                if let removal = proposal.removal, let name = proposal.targetUserName, !name.isEmpty {
+                    Label(removal.sentence(name), systemImage: "person.fill.xmark")
+                        .font(Font.pw.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("proposalRemoval")
+                } else if proposal.removal == nil, let nominee = proposal.targetUserName, !nominee.isEmpty {
                     Label("Nominates \(nominee) for admin", systemImage: "person.badge.plus")
                         .font(Font.pw.subheadline)
                         .accessibilityIdentifier("proposalNominee")
                 }
-                if let type = proposal.proposalType, !type.isEmpty, type != "other", !proposal.isElection {
+                if let removal = proposal.removal {
+                    Label(removal.label, systemImage: "tag").font(Font.pw.subheadline)
+                } else if let type = proposal.proposalType, !type.isEmpty, type != "other", !proposal.isElection {
                     Label(type.capitalized, systemImage: "tag").font(Font.pw.subheadline)
                 }
                 if detail == nil && error == nil && !notPublic {

@@ -435,6 +435,12 @@ struct LaunchLens: Equatable {
 
     /// Whether this reader holds an unanswered invitation into a patch.
     func isInvited(_ slug: String) -> Bool { invitations.contains { $0.nodeSlug == slug } }
+    /// The unanswered invitation into a patch, for who sent it.
+    func invitation(_ slug: String) -> Invitation? { invitations.first { $0.nodeSlug == slug } }
+
+    /// Whether the reader has asked to join a patch and not been answered,
+    /// whatever standing sits beside the request.
+    func hasRequest(_ slug: String) -> Bool { memberships.first { $0.nodeSlug == slug }?.hasRequest ?? false }
 
     /// Where the reader stands with one patch, or nowhere.
     func standing(for slug: String) -> Standing? { Self.standing(in: memberships, for: slug) }

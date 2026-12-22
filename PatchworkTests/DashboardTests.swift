@@ -38,6 +38,21 @@ final class DashboardTests: XCTestCase {
         XCTAssertFalse(sections.isEmpty)
     }
 
+    func testAFollowerWhoHasAskedIsUnderBothFollowingAndRequested() throws {
+        let index = try rows("""
+        {"items":[
+        {"id":"m-c","user_id":"u","node_id":"n-c","role":"follower","status":"active","requested":true,"node_slug":"c","node_name":"Common Thread"},
+        {"id":"m-l","user_id":"u","node_id":"n-l","role":"follower","status":"active","requested":false,"node_slug":"l","node_name":"Listening Room"},
+        {"id":"m-d","user_id":"u","node_id":"n-d","status":"pending","requested":true,"node_slug":"d","node_name":"Drum Room"},
+        {"id":"m-b","user_id":"u","node_id":"n-b","role":"member","status":"banned","requested":true,"node_slug":"b","node_name":"Banned"}
+        ]}
+        """)
+        let sections = DashboardGrouping.group(index)
+        XCTAssertEqual(sections.following.map(\.slug), ["c", "l"])
+        XCTAssertEqual(sections.requested.map(\.slug), ["c", "d"], "the request sits beside the follow, as on the web")
+        XCTAssertTrue(sections.member.isEmpty && sections.managing.isEmpty, "a row nobody serves is not drawn, request or not")
+    }
+
     func testEachListReadsAToZ() throws {
         let index = try rows("""
         {"items":[

@@ -3,9 +3,9 @@
 import XCTest
 
 /// A patch's admin at work, end to end over the fixtures. `--preview-admin`
-/// makes the fixture reader an admin of the Film Club, which holds three
-/// requests to join (two with a note), two suggested events, one invitation
-/// out, one person removed, and members to remove.
+/// makes the fixture reader an admin of the Film Club, which holds four
+/// requests to join (two with a note, one from a follower), two suggested
+/// events, one invitation out, two people banned, and members to remove.
 final class PatchAdminFlowTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
@@ -17,7 +17,7 @@ final class PatchAdminFlowTests: XCTestCase {
         openDashboard(app)
         let ask = app.buttons["dashboardRequests-extra-7"]
         XCTAssertTrue(ask.waitForExistence(timeout: 10), "the requests are asked of the admin")
-        XCTAssertTrue(ask.label.contains("3 pending member requests"), ask.label)
+        XCTAssertTrue(ask.label.contains("4 pending member requests"), ask.label)
         XCTAssertTrue(app.staticTexts["dashboardSection-Attention needed"].exists)
         capture(app, "100 Attention needed")
         ask.tap()
@@ -26,7 +26,7 @@ final class PatchAdminFlowTests: XCTestCase {
         let note = app.staticTexts["joinMessage-priya"]
         XCTAssertTrue(note.waitForExistence(timeout: 10))
         XCTAssertTrue(note.label.contains("I run the projector"), "the intro is quoted under the request")
-        XCTAssertTrue(said(app, "3 requests waiting"))
+        XCTAssertTrue(said(app, "4 requests waiting"))
         capture(app, "101 Pending requests")
 
         app.buttons["joinApprove-priya"].tap()
@@ -37,14 +37,14 @@ final class PatchAdminFlowTests: XCTestCase {
         app.buttons["joinReject-tom"].tap()
         confirm(app, "Reject")
         XCTAssertTrue(said(app, "Request rejected"))
-        XCTAssertTrue(said(app, "1 request waiting"))
-        XCTAssertTrue(app.buttons["joinApprove-bea"].exists, "the one left waits")
+        XCTAssertTrue(said(app, "2 requests waiting"))
+        XCTAssertTrue(app.buttons["joinApprove-bea"].exists, "the ones left wait")
         capture(app, "102 One left")
 
         app.navigationBars["Pending requests"].buttons.element(boundBy: 0).tap()
         let dropped = app.buttons["dashboardRequests-extra-7"]
         XCTAssertTrue(dropped.waitForExistence(timeout: 10))
-        XCTAssertTrue(wait(dropped, label: "1 pending member request"), "the Dashboard reads the queue again")
+        XCTAssertTrue(wait(dropped, label: "2 pending member requests"), "the Dashboard reads the queue again")
 
         // The request's notification opens the same queue, for an admin.
         let unread = app.buttons["dashboardUnread"]
@@ -126,12 +126,15 @@ final class PatchAdminFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["inviteRescind-ivy"].exists)
     }
 
-    /// Remove a member from the roster's swipe and reinstate them from the
-    /// removed list.
-    func testAnAdminRemovesAndReinstates() {
+    /// Remove a member from the roster's swipe — on a patch whose admin
+    /// decides, a removal, not a ban (web v0.37.0) — and lift a ban from the
+    /// banned list.
+    func testAnAdminRemovesAndLiftsABan() {
         let app = launch()
         openMembers(app)
-        XCTAssertFalse(app.buttons["membersRemoved"].label.isEmpty)
+        let bannedDoor = app.buttons["membersBanned"]
+        XCTAssertTrue(bannedDoor.waitForExistence(timeout: 10))
+        XCTAssertTrue(wait(bannedDoor, label: "2"))
         // Never offered on yourself is `PatchAdminTests`' to check: a row
         // with no acts takes a swipe or a long press as a tap and opens the
         // profile, so there is nothing here to look for.
@@ -142,25 +145,25 @@ final class PatchAdminFlowTests: XCTestCase {
         let remove = app.buttons["Remove"]
         XCTAssertTrue(remove.waitForExistence(timeout: 5))
         remove.tap()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "can’t rejoin unless an admin reinstates them")).firstMatch
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "can rejoin the way anyone joins this patch")).firstMatch
             .waitForExistence(timeout: 5), "the confirmation says what removing does")
         capture(app, "107 Removing")
         confirm(app, "Remove")
-        XCTAssertTrue(said(app, "Member removed"))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", "Removed")).firstMatch.waitForExistence(timeout: 10),
+                      "the act is said where the web toasts")
         XCTAssertFalse(memberRow(app, "Lena Fox").exists)
+        XCTAssertTrue(wait(bannedDoor, label: "2"), "a removal is not a ban")
 
-        let removed = app.buttons["membersRemoved"]
-        XCTAssertTrue(wait(removed, label: "2"))
-        removed.tap()
-        XCTAssertTrue(app.navigationBars["Removed members"].waitForExistence(timeout: 10))
-        let reinstate = app.buttons["reinstate-lena"]
-        XCTAssertTrue(reinstate.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["reinstate-max"].exists)
-        reinstate.tap()
-        confirm(app, "Reinstate")
-        XCTAssertTrue(said(app, "Member reinstated"))
-        XCTAssertFalse(app.buttons["reinstate-lena"].exists)
-        capture(app, "108 Reinstated")
+        bannedDoor.tap()
+        XCTAssertTrue(app.navigationBars["Banned"].waitForExistence(timeout: 10))
+        let lift = app.buttons["liftBan-max"]
+        XCTAssertTrue(lift.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["liftBan-lena"].exists, "nobody removed is listed")
+        lift.tap()
+        confirm(app, "Lift ban")
+        XCTAssertTrue(said(app, "Ban lifted"))
+        XCTAssertFalse(app.buttons["liftBan-max"].exists)
+        capture(app, "108 Ban lifted")
     }
 
     // MARK: Helpers
@@ -204,7 +207,7 @@ final class PatchAdminFlowTests: XCTestCase {
     /// dialog's button, never the row's button wearing the same word.
     private func confirm(_ app: XCUIApplication, _ word: String) {
         XCTAssertTrue(app.staticTexts["Are you sure?"].waitForExistence(timeout: 5))
-        let rows = ["join", "reinstate", "invite", "member", "suggestion"]
+        let rows = ["join", "liftBan", "invite", "member", "suggestion", "follower"]
         let button = app.buttons.matching(NSPredicate(format: "label == %@", word)).allElementsBoundByIndex.last { element in
             element.isHittable && !rows.contains { element.identifier.hasPrefix($0) }
         }

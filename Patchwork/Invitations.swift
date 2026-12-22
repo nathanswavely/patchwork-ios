@@ -20,7 +20,28 @@ struct Invitation: Decodable, Identifiable, Hashable {
     /// `me/nodes` can tell the two kinds of row apart by the same field.
     let status: String?
     let invitedAt: String?
+    /// Whether the reader already follows the patch (web v0.37.0). The
+    /// invitation sits beside the follow; declining leaves them following.
+    /// Nothing is drawn from it: the index already says they follow.
+    var following: Bool? = nil
+    /// Who sent it. Blank on an invitation older than the record of its
+    /// inviter, which keeps the sentence that names nobody.
+    var invitedBy: Inviter? = nil
     var name: String { (nodeName?.isEmpty == false) ? nodeName! : nodeSlug }
+    /// The inviter as the web names them: their display name, else their
+    /// username, else nobody.
+    var inviterName: String? {
+        for candidate in [invitedBy?.displayName, invitedBy?.username] {
+            let text = (candidate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { return text }
+        }
+        return nil
+    }
+
+    struct Inviter: Decodable, Hashable {
+        var username: String? = nil
+        var displayName: String? = nil
+    }
 }
 
 /// `{"items":[…]}`, filtered to invited rows even though the endpoint serves

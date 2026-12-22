@@ -67,7 +67,8 @@ struct Membership: Decodable, Identifiable, Hashable {
     let id: String
     let userId: String?
     let nodeId: String?
-    /// Absent unless the row is active (the server's own rule).
+    /// The role the row holds. A pending row's role is what it would become,
+    /// and is not read: `standing` gives a pending row none.
     let role: String?
     /// `active` or `pending`. Nothing else is served.
     let status: String?
@@ -83,9 +84,21 @@ struct Membership: Decodable, Identifiable, Hashable {
     /// ADR 083). Only ever about the reader's card, and only the My Patches
     /// page reads it: "Reachable by 2".
     let contactItemsShared: Int?
+    /// An unanswered request to join (web v0.37.0). It sits beside the
+    /// standing rather than in place of it: a follower who asks stays an
+    /// active follower and carries the request here. Absent on an older
+    /// quilt, where a request is a pending row and nothing else.
+    var requested: Bool? = nil
+    /// When they asked, set only while `requested`.
+    var requestedAt: String? = nil
 
     var slug: String { nodeSlug ?? "" }
     var name: String { (nodeName?.isEmpty == false) ? nodeName! : slug }
+
+    /// Whether the reader has asked to join and not been answered, whatever
+    /// standing the row has beside it. An older quilt says so only by a
+    /// pending row, which is read the same way.
+    var hasRequest: Bool { requested ?? (status == "pending") }
 
     /// The row read as a standing. A role that does not parse on an active row
     /// is read as plain membership: the server does not send one, and the
@@ -159,10 +172,14 @@ enum Relationship: Equatable {
     /// No control at all. A banned reader has nothing to press, and a patch
     /// that has moved is read-only — the moved notice already explains it.
     case none
-    /// A standing to wear, and one exit out of it.
-    case holding(MembershipRole)
-    /// A request the patch has not answered yet.
-    case requested
+    /// A standing to wear, and one exit out of it — and, for a follower, a
+    /// request or an invitation that sits beside the follow rather than in
+    /// place of it (web v0.37.0).
+    case holding(MembershipRole, beside: Beside?)
+    /// A request the patch has not answered yet, from somebody with no
+    /// standing. They may still follow while they wait, where the patch is
+    /// public: the server keeps the request.
+    case requested(follow: Bool)
     /// An invitation this reader has not answered yet (web ADR 098). The
     /// requester's mirror image: a request waits on the patch's admins, an
     /// invitation waits on the reader, so its two answers sit in the open
@@ -170,6 +187,12 @@ enum Relationship: Equatable {
     case invited
     /// A stranger, and what this patch will take from one.
     case offering(Offer)
+
+    /// What can sit beside a follow. Only a follower has either: a member or
+    /// an admin has nothing left to ask for or be asked into.
+    enum Beside: Equatable {
+        case request, invitation
+    }
 
     /// Follow and Join are independent offers: a public unclaimed listing can
     /// be followed and not joined, an invite-only public patch can be followed
@@ -196,16 +219,24 @@ enum Relationship: Equatable {
     /// node or the membership index, because the server serves an invited
     /// row on neither: it is not membership anywhere (web ADR 098). It is
     /// hidden on a moved patch for the reason the offers are — accepting is
-    /// a join, and the server declines those there — and it yields to any
-    /// standing the index already holds.
-    static func resolve(node: Patch, standing: Standing?, invited: Bool = false) -> Relationship {
+    /// a join, and the server declines those there. A member or an admin
+    /// wears their standing whatever else is said; a follower wears it with
+    /// the invitation, or else the request, beside it.
+    ///
+    /// `requested` is the index's `hasRequest`, which a pending row also
+    /// answers, so a request with no standing is read from either.
+    static func resolve(node: Patch, standing: Standing?, requested: Bool = false, invited: Bool = false) -> Relationship {
         if node.isBanned == true { return .none }
         if node.movedTo?.isEmpty == false { return .none }
+        let follow = (node.visibility ?? "public") == "public"
         switch standing {
-        case .active(let role): return .holding(role)
-        case .pending: return .requested
+        case .active(.follower):
+            return .holding(.follower, beside: invited ? .invitation : (requested ? .request : nil))
+        case .active(let role): return .holding(role, beside: nil)
+        case .pending: return .requested(follow: follow)
         case nil: break
         }
+        if requested { return .requested(follow: follow) }
         if invited { return .invited }
         var offer = Offer()
         // Following is a public act on a public patch and nothing else. A
@@ -213,7 +244,7 @@ enum Relationship: Equatable {
         // tree serves only public patches (its SQL says so and sends no
         // `visibility` key); the node endpoint always states it, so a private
         // patch reached directly still says "private" and is refused here.
-        offer.follow = (node.visibility ?? "public") == "public"
+        offer.follow = follow
         // Joining needs somebody to join: an unclaimed listing has no members
         // to be one of, and an invite-only patch does the asking itself.
         if !node.communityListing, node.membershipPolicy != "invite_only" {
@@ -238,6 +269,14 @@ enum Relationship: Equatable {
     /// joining, so it says what a join says.
     static let acceptOutcome = "You are now a member"
     static let declineOutcome = "Invitation declined"
-    /// The label the two answers sit beside (web `PatchRelationship.svelte`).
+    /// The label the two answers sit beside (web `PatchRelationship.svelte`):
+    /// who asked, where the invitation says, and otherwise the plain line.
     static let invitedLabel = "You've been invited to join"
+    static func invitedLabel(by inviter: String?) -> String {
+        let name = (inviter ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? invitedLabel : "\(name) invited you to join"
+    }
+    /// The request's own mark, and its one way back.
+    static let requestedMark = "Membership requested"
+    static let withdrawTitle = "Withdraw request"
 }

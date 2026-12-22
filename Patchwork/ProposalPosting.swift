@@ -149,16 +149,20 @@ enum ProposalPosting {
 
     // MARK: The type
 
-    /// Action, Membership and Other, in the web's order. Membership is a
-    /// nomination and nothing else (web ADR 100): it names the member it is
-    /// about, and only an admin who may nominate is offered it.
+    /// Action, Membership, Removal and Other, in the web's order.
+    /// Membership is a nomination and nothing else (web ADR 100): it names
+    /// the member it is about, and only an admin who may nominate is offered
+    /// it. Removal (web v0.37.0) is the other proposal about a person: it is
+    /// sent as a membership proposal, told apart by `removal`, and offered to
+    /// any member or admin where the patch decides removals by vote.
     enum Kind: String, CaseIterable, Identifiable {
-        case action, membership, other
+        case action, membership, removal, other
         var id: String { rawValue }
         var label: String {
             switch self {
             case .action: return "Action"
             case .membership: return "Membership"
+            case .removal: return "Removal"
             case .other: return "Other"
             }
         }
@@ -166,14 +170,68 @@ enum ProposalPosting {
             switch self {
             case .action: return "Propose a concrete action for the community to take"
             case .membership: return "Nominate an active member for admin"
+            case .removal: return "Ask the members to remove someone from this patch, or ban them"
             case .other: return "Any other proposal that needs community input"
+            }
+        }
+        /// What the server is told the type is: a removal is a membership
+        /// proposal.
+        var proposalType: String { self == .removal ? "membership" : rawValue }
+    }
+
+    /// The types this reader is offered.
+    static func kinds(mayNominate: Bool, mayRemove: Bool = false) -> [Kind] {
+        Kind.allCases.filter { kind in
+            switch kind {
+            case .membership: return mayNominate
+            case .removal: return mayRemove
+            case .action, .other: return true
             }
         }
     }
 
-    /// The types this reader is offered.
-    static func kinds(mayNominate: Bool) -> [Kind] {
-        mayNominate ? Kind.allCases : [.action, .other]
+    // MARK: A removal
+
+    /// Remove or Ban, as the form's segmented control says them.
+    enum RemovalKind: String, CaseIterable, Identifiable {
+        case remove, ban
+        var id: String { rawValue }
+        var label: String { self == .ban ? "Ban" : "Remove" }
+    }
+
+    /// Who a removal can be about: the members and admins other than the
+    /// reader — leaving is how you remove yourself — admins said as such.
+    static func removable(_ members: [PatchMember], me: String?) -> [(id: String, name: String)] {
+        members.compactMap { member in
+            guard let id = member.userId, !id.isEmpty, id != me, member.role == "member" || member.role == "admin" else { return nil }
+            return (id, member.role == "admin" ? "\(member.name) (admin)" : member.name)
+        }
+    }
+
+    /// What passing does, in the web's words.
+    static func removalHint(_ kind: RemovalKind) -> String {
+        let lead = kind == .ban
+            ? "If this passes, they are out and can’t join, follow or ask to join until the ban ends."
+            : "If this passes, they are out of the patch, and can come back the way anyone joins it."
+        return lead + " They can read this proposal but don’t vote on it."
+    }
+
+    static let interimLabel = "Ban them now while the members vote"
+    static let interimNote = "The vote runs for 48 hours. If it doesn’t pass, the ban lifts and they are back as they were."
+
+    /// The title a removal opens with, once a person is chosen.
+    static func removalTitle(_ kind: RemovalKind, name: String) -> String {
+        "\(kind == .ban ? "Ban" : "Remove") \(name)"
+    }
+
+    /// The days a ban lasts, as typed: empty is a ban with no end (0), a
+    /// whole number of none or more is that many, and anything else is no
+    /// answer (nil), as the web checks it.
+    static func banDays(_ text: String) -> Int? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return 0 }
+        guard let days = Int(trimmed), days >= 0 else { return nil }
+        return days
     }
 
     /// Whether the web would offer this reader the Membership type (its
@@ -288,6 +346,11 @@ enum ProposalPosting {
         // The web's own check, before the server's "a membership proposal
         // has to name the person it is about".
         if draft.kind == .membership && draft.nomineeID.isEmpty { return "Choose the member this nomination is about" }
+        // The web's own two, for a removal.
+        if draft.kind == .removal && draft.removalTargetID.isEmpty { return "Choose who this removal is about" }
+        if draft.kind == .removal && draft.removalKind == .ban && banDays(draft.banDays) == nil {
+            return "Enter the number of days, or leave it empty for a ban with no end"
+        }
         return ai.missing(draft.aiUse)
     }
 
@@ -323,6 +386,12 @@ struct ProposalDraft: Equatable {
     /// a nomination too, since the server refuses any of them unanswered
     /// on a quilt that requires it.
     var aiUse: AIUse? = nil
+    /// A removal's person, whether it removes or bans, for how many days
+    /// (empty is no end), and whether an admin bans them while it runs.
+    var removalTargetID = ""
+    var removalKind: ProposalPosting.RemovalKind = .remove
+    var banDays = ""
+    var interimBan = false
 }
 
 /// `POST nodes/{slug}/proposals`, as the web's form sends it: the title and
@@ -335,24 +404,45 @@ struct ProposalBody: Encodable, Equatable {
     var proposalType: String
     var durationHours: Int?
     var putToVote: Bool?
-    /// Only on a nomination: the person it is about.
+    /// Only on a nomination or a removal: the person it is about.
     var targetUserId: String?
     var aiUse: String?
+    /// Only on a removal: `remove` or `ban`; the days of a ban that ends;
+    /// and `true` where an admin bans them while the members vote.
+    var removal: String?
+    var banDays: Int?
+    var interimBan: Bool?
     private enum CodingKeys: String, CodingKey {
         case title, body, proposalType = "proposal_type", durationHours = "duration_hours", putToVote = "put_to_vote"
         case targetUserId = "target_user_id", aiUse = "ai_use"
+        case removal, banDays = "ban_days", interimBan = "interim_ban"
     }
 
     init(_ draft: ProposalDraft, rules: GovernanceRules?, isPatchAdmin: Bool, ai: AIDisclosure) {
         title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
-        proposalType = draft.kind.rawValue
+        proposalType = draft.kind.proposalType
         let chooses = ProposalPosting.adminChooses(rules, isPatchAdmin: isPatchAdmin)
         let outcome = ProposalPosting.outcome(rules: rules, isPatchAdmin: isPatchAdmin, putToVote: chooses && draft.putToVote)
         durationHours = ProposalPosting.asksDuration(outcome) ? draft.durationHours : nil
         putToVote = chooses ? draft.putToVote : nil
-        targetUserId = draft.kind == .membership && !draft.nomineeID.isEmpty ? draft.nomineeID : nil
         aiUse = ai.sent(draft.aiUse)
+        switch draft.kind {
+        case .membership:
+            targetUserId = draft.nomineeID.isEmpty ? nil : draft.nomineeID
+        case .removal:
+            targetUserId = draft.removalTargetID.isEmpty ? nil : draft.removalTargetID
+            removal = draft.removalKind.rawValue
+            if draft.removalKind == .ban, let days = ProposalPosting.banDays(draft.banDays), days > 0 { banDays = days }
+            // Only an admin bans at once, and the server fixes that vote's
+            // window, so none is sent with it.
+            if draft.interimBan && isPatchAdmin {
+                interimBan = true
+                durationHours = nil
+            }
+        case .action, .other:
+            targetUserId = nil
+        }
     }
 }
 

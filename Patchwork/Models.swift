@@ -503,6 +503,10 @@ struct PatchMember: Decodable, Identifiable, Hashable {
     /// The join sheet's intro note (web ADR 040). The server sends it only
     /// on the admins' pending listing, and only where somebody wrote one.
     var joinMessage: String? = nil
+    /// On the banned listing: when a ban ends, where it ends, and the
+    /// removal vote a ban an admin placed while it runs belongs to.
+    var bannedUntil: String? = nil
+    var interimProposalId: String? = nil
     /// The name as the API gives it: whichever of the two the person filled in.
     var name: String {
         let display = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -824,6 +828,9 @@ struct Proposal: Decodable, Identifiable, Hashable {
     /// diff compares against a text that has moved (web ADR 053).
     var groundMoved: Bool? = nil
     var groundMovedAt: String? = nil
+    /// A removal (web v0.37.0): the other proposal about a person, a
+    /// membership proposal told apart from a nomination by this.
+    var removal: ProposalRemoval? = nil
     var ballots: Int { (approveCount ?? 0) + (rejectCount ?? 0) + (abstainCount ?? 0) }
     /// Born applied under admin-decides rules: a direct change, not a vote
     /// nobody turned up to (web ADR 041). The detail says so off its voter
@@ -862,6 +869,50 @@ struct Proposal: Decodable, Identifiable, Hashable {
     /// Red is for a decision the patch made; an absence keeps the muted default.
     var outcomeIsDecision: Bool { outcome == "rejected" }
     var outcomeIsOpen: Bool { outcome == "open" }
+}
+
+/// What a removal proposal does. The list says it in a word (`"remove"` or
+/// `"ban"`); the proposal's own page says it whole (`{kind, interim_ban,
+/// ban_days?}`, or null on any other proposal). Both are read here, so a
+/// list row and a detail decode into the same thing.
+struct ProposalRemoval: Decodable, Hashable {
+    var kind: String
+    var banDays: Int? = nil
+    var interimBan: Bool? = nil
+    var isBan: Bool { kind == "ban" }
+    /// "Removal" or "Ban", the word the list's badge and the detail's type
+    /// line wear.
+    var label: String { isBan ? "Ban" : "Removal" }
+
+    init(kind: String, banDays: Int? = nil, interimBan: Bool? = nil) {
+        self.kind = kind; self.banDays = banDays; self.interimBan = interimBan
+    }
+    private enum CodingKeys: String, CodingKey { case kind, banDays, interimBan }
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(), let word = try? single.decode(String.self) {
+            kind = word
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decodeIfPresent(String.self, forKey: .kind) ?? "remove"
+        banDays = try container.decodeIfPresent(Int.self, forKey: .banDays)
+        interimBan = try container.decodeIfPresent(Bool.self, forKey: .interimBan)
+    }
+
+    /// The detail's sentence: what passing does to whom, that they do not
+    /// vote, and, where an admin banned them meanwhile, what failing does.
+    func sentence(_ name: String) -> String {
+        var text: String
+        if isBan {
+            let days = (banDays ?? 0) > 0 ? " for \(banDays!) day\(banDays == 1 ? "" : "s")" : ""
+            text = "If this passes, \(name) is banned from this patch\(days), and can’t join, follow or ask to join until the ban ends."
+        } else {
+            text = "If this passes, \(name) is removed from this patch, and can come back the way anyone joins it."
+        }
+        text += " They don’t vote on it."
+        if interimBan == true { text += " An admin banned them while the vote runs. If it doesn’t pass, they are back as they were." }
+        return text
+    }
 }
 
 struct ProposalPage: Decodable {

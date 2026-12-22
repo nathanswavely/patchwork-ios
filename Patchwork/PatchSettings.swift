@@ -317,7 +317,8 @@ extension PatchMember {
     /// change is asked for.
     func withRole(_ role: String) -> PatchMember {
         PatchMember(id: id, userId: userId, username: username, displayName: displayName, avatarUrl: avatarUrl,
-                    role: role, status: status, joinedAt: joinedAt, joinMessage: joinMessage)
+                    role: role, status: status, joinedAt: joinedAt, joinMessage: joinMessage,
+                    bannedUntil: bannedUntil, interimProposalId: interimProposalId)
     }
 }
 

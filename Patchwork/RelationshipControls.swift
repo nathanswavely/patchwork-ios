@@ -91,7 +91,8 @@ struct RelationshipControl: View {
 
     private var standing: Standing? { session.standing(for: patch.slug) ?? known ?? Standing.from(node: patch) }
     private var relationship: Relationship {
-        banned ? .none : Relationship.resolve(node: patch, standing: standing, invited: session.isInvited(patch.slug))
+        banned ? .none : Relationship.resolve(node: patch, standing: standing,
+                                              requested: session.hasRequest(patch.slug), invited: session.isInvited(patch.slug))
     }
 
     var body: some View {
@@ -131,45 +132,40 @@ struct RelationshipControl: View {
         switch relationship {
         case .none:
             EmptyView()
-        case .holding(let role):
-            mark(role.mark, symbol: role.symbol) {
-                Button(role: .destructive) {
-                    act { role == .follower ? try await session.unfollow(patch.slug) : try await session.leave(patch.slug) }
-                } label: {
-                    Label(role.exit, systemImage: role == .follower ? "heart.slash" : "rectangle.portrait.and.arrow.right")
+        case .holding(let role, let beside):
+            switch beside {
+            case .request?:
+                // The request sits beside the follow, as on the web: two
+                // facts side by side, each with its own way out, until the
+                // text is too large for one line.
+                ActsRow(spacing: 8) {
+                    standingMark(role)
+                    requestMark(id: "requestedControl")
                 }
-                .accessibilityIdentifier(role == .follower ? "unfollow" : "leave")
-            }
-        case .requested:
-            mark("Membership requested", symbol: "clock") {
-                Button(role: .destructive) {
-                    act { try await session.withdraw(patch.slug) }
-                } label: {
-                    Label("Withdraw request", systemImage: "arrow.uturn.backward")
+            case .invitation?:
+                // Still following while they decide: the follow first, and
+                // the invitation's two answers in the open below it.
+                VStack(alignment: .leading, spacing: 10) {
+                    standingMark(role)
+                    invitedBlock
                 }
-                .accessibilityIdentifier("withdrawRequest")
+            case nil:
+                standingMark(role)
             }
-        case .invited:
-            // Waiting on this reader, not on an admin: the label is a state,
-            // in the requester's muted register, and both answers sit in the
-            // open beside it. Accept leads, because it is the act the
-            // invitation asks for; Decline is the same size and plainly there.
-            VStack(alignment: .leading, spacing: 8) {
-                Text(Relationship.invitedLabel)
-                    .font(Font.pw.subheadlineMedium)
-                    .foregroundStyle(onCover ? Color.white.opacity(0.9) : Color.pwTextMuted)
-                    .accessibilityIdentifier("invitedLabel")
-                HStack(spacing: 10) {
-                    Button { act { try await session.acceptInvitation(patch.slug) } } label: { buttonFace("Accept", symbol: "checkmark") }
-                        .modifier(ActButton(prominent: true, onCover: onCover))
-                        .disabled(busy)
-                        .accessibilityIdentifier("acceptInvitation")
-                    Button { act { try await session.declineInvitation(patch.slug) } } label: { buttonFace("Decline", symbol: "xmark") }
+        case .requested(let follow):
+            // Somebody who asked without following can follow while they
+            // wait; the server keeps the request.
+            ActsRow(spacing: 8) {
+                if follow {
+                    Button { act { try await session.follow(patch.slug) } } label: { buttonFace("Follow", symbol: "heart") }
                         .modifier(ActButton(prominent: false, onCover: onCover))
                         .disabled(busy)
-                        .accessibilityIdentifier("declineInvitation")
+                        .accessibilityIdentifier("relationshipFollow")
                 }
+                requestMark(id: "relationshipControl")
             }
+        case .invited:
+            invitedBlock
         case .offering(let offer):
             HStack(spacing: 10) {
                 // Follow leads where it is the only offer and steps back where
@@ -191,9 +187,58 @@ struct RelationshipControl: View {
         }
     }
 
+    /// The standing held, and its one exit.
+    private func standingMark(_ role: MembershipRole) -> some View {
+        mark(role.mark, symbol: role.symbol, id: "relationshipControl") {
+            Button(role: .destructive) {
+                act { role == .follower ? try await session.unfollow(patch.slug) : try await session.leave(patch.slug) }
+            } label: {
+                Label(role.exit, systemImage: role == .follower ? "heart.slash" : "rectangle.portrait.and.arrow.right")
+            }
+            .accessibilityIdentifier(role == .follower ? "unfollow" : "leave")
+        }
+    }
+
+    /// A request waiting on the patch's admins, and its one way back.
+    /// Withdrawing takes back the request alone: a follow beside it stays.
+    private func requestMark(id: String) -> some View {
+        mark(Relationship.requestedMark, symbol: "clock", id: id) {
+            Button(role: .destructive) {
+                act { try await session.withdraw(patch.slug) }
+            } label: {
+                Label(Relationship.withdrawTitle, systemImage: "arrow.uturn.backward")
+            }
+            .accessibilityIdentifier("withdrawRequest")
+        }
+    }
+
+    /// Waiting on this reader, not on an admin: the label is a state, in the
+    /// requester's muted register, and both answers sit in the open beside
+    /// it. Accept leads, because it is the act the invitation asks for;
+    /// Decline is the same size and plainly there.
+    private var invitedBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(Relationship.invitedLabel(by: session.invitation(patch.slug)?.inviterName))
+                .font(Font.pw.subheadlineMedium)
+                .foregroundStyle(onCover ? Color.white.opacity(0.9) : Color.pwTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("invitedLabel")
+            HStack(spacing: 10) {
+                Button { act { try await session.acceptInvitation(patch.slug) } } label: { buttonFace("Accept", symbol: "checkmark") }
+                    .modifier(ActButton(prominent: true, onCover: onCover))
+                    .disabled(busy)
+                    .accessibilityIdentifier("acceptInvitation")
+                Button { act { try await session.declineInvitation(patch.slug) } } label: { buttonFace("Decline", symbol: "xmark") }
+                    .modifier(ActButton(prominent: false, onCover: onCover))
+                    .disabled(busy)
+                    .accessibilityIdentifier("declineInvitation")
+            }
+        }
+    }
+
     /// A standing is a fact worn in ink, with the exit behind it. The menu is
     /// the control; the capsule is what it is a control over.
-    private func mark<Content: View>(_ title: String, symbol: String, @ViewBuilder exit: () -> Content) -> some View {
+    private func mark<Content: View>(_ title: String, symbol: String, id: String, @ViewBuilder exit: () -> Content) -> some View {
         Menu {
             exit()
         } label: {
@@ -208,7 +253,7 @@ struct RelationshipControl: View {
             .modifier(MarkChrome(onCover: onCover))
         }
         .disabled(busy)
-        .accessibilityIdentifier("relationshipControl")
+        .accessibilityIdentifier(id)
         .accessibilityLabel(title)
     }
 
@@ -374,7 +419,9 @@ struct FollowChip: View {
     @State private var landed = false
 
     private var standing: Standing? { session.standing(for: patch.slug) ?? Standing.from(node: patch) }
-    private var relationship: Relationship { Relationship.resolve(node: patch, standing: standing, invited: session.isInvited(patch.slug)) }
+    private var relationship: Relationship {
+        Relationship.resolve(node: patch, standing: standing, requested: session.hasRequest(patch.slug), invited: session.isInvited(patch.slug))
+    }
 
     var body: some View {
         content
@@ -391,7 +438,9 @@ struct FollowChip: View {
             // An invitation is answered on the profile, in words; a heart
             // on a card would offer to follow somebody who has been asked in.
             EmptyView()
-        case .holding(let role):
+        case .holding(let role, _):
+            // A request or an invitation beside a follow is the profile's
+            // to show, in words; the card's heart is the follow alone.
             switch role {
             case .follower:
                 button(symbol: "heart.fill", label: "Following \(patch.name)", hint: "Unfollows this patch.") { confirming = true }

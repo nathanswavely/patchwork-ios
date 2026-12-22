@@ -37,16 +37,41 @@ struct AdminPersonHead: View {
     let username: String?
     let avatar: URL?
     var detail: String? = nil
+    /// A word worn beside the name — "follows", "invited" — with what it
+    /// means for VoiceOver, where the web has a tooltip.
+    var pill: AdminPill? = nil
     let open: (String) -> Void
     var body: some View {
         HStack(spacing: 12) {
             AvatarMark(initial: String(name.first ?? "?").uppercased(), avatar: avatar)
             VStack(alignment: .leading, spacing: 2) {
-                PersonName(name: name, username: username, font: Font.pw.body, open: open)
+                if let pill {
+                    ActsRow(spacing: 6) {
+                        PersonName(name: name, username: username, font: Font.pw.body, open: open)
+                        pill
+                    }
+                } else {
+                    PersonName(name: name, username: username, font: Font.pw.body, open: open)
+                }
                 if let detail { Text(detail).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted) }
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+/// A small fact beside a person's name, in the pill the web draws.
+struct AdminPill: View {
+    let text: String
+    var hint: String? = nil
+    let id: String
+    var body: some View {
+        Text(text)
+            .font(Font.pw.caption2Semibold).foregroundStyle(Color.pwTextMuted)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .overlay(Capsule().strokeBorder(Color.pwBorder, lineWidth: 1))
+            .accessibilityHint(hint ?? "")
+            .accessibilityIdentifier(id)
     }
 }
 
@@ -67,13 +92,13 @@ struct ActsRow<Content: View>: View {
 }
 
 /// A confirmation waiting to be answered: the act, on whom.
-private struct PendingAct: Identifiable {
+struct PendingAct: Identifiable {
     let act: PatchAdmin.MemberAct
     let member: PatchMember
     var id: String { member.id }
 }
 
-private extension View {
+extension View {
     /// The web's two-tap `ConfirmAction` as the platform's own question:
     /// "Are you sure?", the act's own word, and what it does that the button
     /// cannot say.
@@ -85,7 +110,7 @@ private extension View {
                 .accessibilityIdentifier("confirmAct")
             Button("Cancel", role: .cancel) {}
         } message: { asked in
-            Text(asked.act.consequence(asked.member.name))
+            Text(asked.act.consequence(for: asked.member))
         }
     }
 }
@@ -173,9 +198,15 @@ struct JoinRequestsView: View {
     }
 
     private func row(_ member: PatchMember) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // A follower's request sits beside their follow (web v0.37.0). The
+        // listing serves no moment of asking, and a follower's `joined_at`
+        // is the day they followed, so their row says only that they follow.
+        let follows = member.role == "follower"
+        return VStack(alignment: .leading, spacing: 8) {
             AdminPersonHead(name: member.name, username: member.username, avatar: member.avatar,
-                            detail: PatchAdmin.asked(member.joinedAt)) { person = $0 }
+                            detail: follows ? nil : PatchAdmin.asked(member.joinedAt),
+                            pill: follows ? AdminPill(text: "follows", hint: PatchAdmin.followsHint,
+                                                      id: "joinFollows-\(member.username ?? member.id)") : nil) { person = $0 }
             if let message = PatchAdmin.quoted(member.joinMessage) {
                 // The join sheet's intro (web ADR 040), quoted and never
                 // editable here.
@@ -393,17 +424,19 @@ struct InviteMembersView: View {
     }
 }
 
-// MARK: - Removed members
+// MARK: - Banned
 
-/// The web's "Removed Members": everyone this patch has removed, with
-/// Reinstate. Reinstating does not make anybody a member again — it lets
-/// them ask — so the row leaves this list and joins no other.
+/// The web's "Banned": everyone this patch has banned, of every role, with
+/// Lift ban. Lifting a ban does not make anybody a member again — it lets
+/// them back the way anyone joins — so the row leaves this list and joins
+/// no other. A ban an admin placed while a removal is voted on lifts back
+/// to where they were, and says so.
 struct RemovedMembersView: View {
     @EnvironmentObject private var session: QuiltSession
     let slug: String
     var close: (() -> Void)? = nil
 
-    @State private var removed: [PatchMember] = []
+    @State private var banned: [PatchMember] = []
     @State private var total = 0
     @State private var cursor = ""
     @State private var loading = false
@@ -412,6 +445,7 @@ struct RemovedMembersView: View {
     @State private var outcome: AdminOutcome?
     @State private var confirming: PendingAct?
     @State private var person: String?
+    @State private var proposal: String?
 
     private var runs: Bool { PatchAdmin.runs(session.standing(for: slug)) }
 
@@ -419,24 +453,12 @@ struct RemovedMembersView: View {
         List {
             Group {
                 if !runs {
-                    Section { WebsiteOnlyNote(text: "Only this patch’s admins see who it has removed.") }
+                    Section { WebsiteOnlyNote(text: "Only this patch’s admins see who it has banned.") }
                 } else {
-                    if let outcome { Section { AdminOutcomeLine(outcome: outcome, id: "removedOutcome") } }
-                    if !removed.isEmpty {
+                    if let outcome { Section { AdminOutcomeLine(outcome: outcome, id: "bannedOutcome") } }
+                    if !banned.isEmpty {
                         Section {
-                            ForEach(removed) { member in
-                                ActsRow {
-                                    AdminPersonHead(name: member.name, username: member.username, avatar: member.avatar,
-                                                    detail: "Removed") { person = $0 }
-                                    Button { confirming = PendingAct(act: .reinstate, member: member) } label: {
-                                        Text("Reinstate").font(Font.pw.subheadline).foregroundStyle(Color.pwText).tapTarget()
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Reinstate \(member.name)")
-                                    .accessibilityIdentifier("reinstate-\(member.username ?? member.id)")
-                                }
-                                .padding(.vertical, 2)
-                            }
+                            ForEach(banned) { row($0) }
                             if !cursor.isEmpty {
                                 Button { Task { await load(after: cursor) } } label: {
                                     Text("Load more").font(Font.pw.subheadlineMedium).inkAction("arrow.down.circle")
@@ -445,7 +467,7 @@ struct RemovedMembersView: View {
                                 .disabled(loading)
                             }
                         } header: {
-                            Text("Removed members (\(total))").font(Font.pw.footnoteSemibold)
+                            Text("Banned (\(total))").font(Font.pw.footnoteSemibold)
                                 .foregroundStyle(Color.pwTextMuted).textCase(nil)
                         }
                     }
@@ -461,17 +483,53 @@ struct RemovedMembersView: View {
             .listRows()
         }
         .groundedList()
-        .navigationTitle("Removed members").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Banned").navigationBarTitleDisplayMode(.inline)
         .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
         .overlay {
-            if runs && loaded && !loading && error == nil && removed.isEmpty {
-                ContentUnavailableView("No removed members.", systemImage: "person.2")
+            if runs && loaded && !loading && error == nil && banned.isEmpty {
+                ContentUnavailableView("Nobody is banned.", systemImage: "person.2")
             }
         }
-        .confirmingAct($confirming) { asked in Task { await reinstate(asked.member) } }
+        .confirmingAct($confirming) { asked in Task { await lift(asked.member) } }
         .personDestination($person, quilt: session.quilt, close: close)
+        .navigationDestination(item: $proposal) { id in
+            ProposalDetailView(quilt: session.quilt, initial: Proposal(id: id, title: ""), close: close)
+        }
         .task { if !loaded { await load() } }
         .refreshable { await load() }
+    }
+
+    private func row(_ member: PatchMember) -> some View {
+        let handle = member.username ?? member.id
+        let note = PatchAdmin.banNote(member)
+        return ActsRow {
+            HStack(spacing: 12) {
+                AvatarMark(initial: member.initial, avatar: member.avatar)
+                VStack(alignment: .leading, spacing: 2) {
+                    PersonName(name: member.name, username: member.username, font: Font.pw.body) { person = $0 }
+                    if case .whileVoting(let id) = note {
+                        // The vote the ban belongs to, one tap away.
+                        Button { proposal = id } label: {
+                            Text(note.text).font(Font.pw.caption).inkRow(fills: false)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityHint("Opens the removal proposal.")
+                        .accessibilityIdentifier("banNote-\(handle)")
+                    } else {
+                        Text(note.text).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                            .accessibilityIdentifier("banNote-\(handle)")
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            Button { confirming = PendingAct(act: .liftBan, member: member) } label: {
+                Text("Lift ban").font(Font.pw.subheadline).foregroundStyle(Color.pwText).tapTarget()
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Lift \(member.name)’s ban")
+            .accessibilityIdentifier("liftBan-\(handle)")
+        }
+        .padding(.vertical, 2)
     }
 
     private func load(after: String? = nil) async {
@@ -481,11 +539,12 @@ struct RemovedMembersView: View {
         do {
             let page = try await session.api.members(slug: slug, status: "banned", after: after)
             let rows = page.items ?? []
-            if after == nil { removed = rows } else {
-                let known = Set(removed.map(\.id))
-                removed += rows.filter { !known.contains($0.id) }
+            if after == nil { banned = rows } else {
+                let known = Set(banned.map(\.id))
+                banned += rows.filter { !known.contains($0.id) }
             }
-            total = page.memberCount ?? removed.count
+            // Every role is banned here, and followers are counted apart.
+            total = page.memberCount.map { $0 + (page.followerCount ?? 0) } ?? banned.count
             cursor = page.nextCursor ?? ""
         } catch APIError.unauthenticated {
             session.signedOut()
@@ -494,11 +553,11 @@ struct RemovedMembersView: View {
         }
     }
 
-    private func reinstate(_ member: PatchMember) async {
-        guard let userId = member.userId, let index = removed.firstIndex(of: member) else { return }
-        withAnimation { removed.remove(at: index); total = max(0, total - 1) }
+    private func lift(_ member: PatchMember) async {
+        guard let userId = member.userId, let index = banned.firstIndex(of: member) else { return }
+        withAnimation { banned.remove(at: index); total = max(0, total - 1) }
         outcome = nil
-        let act = PatchAdmin.MemberAct.reinstate
+        let act = PatchAdmin.MemberAct.liftBan
         do {
             try await session.api.setMember(slug: slug, userId: userId, act)
             outcome = AdminOutcome(text: act.done)
@@ -506,8 +565,257 @@ struct RemovedMembersView: View {
             session.adminChanged()
         } catch {
             if case APIError.unauthenticated = error { session.signedOut() }
-            withAnimation { removed.insert(member, at: min(index, removed.count)); total += 1 }
+            withAnimation { banned.insert(member, at: min(index, banned.count)); total += 1 }
             outcome = AdminOutcome(text: ProposalDetailView.sentence(error, fallback: act.failed), refused: true)
         }
+    }
+}
+
+// MARK: - Followers
+
+/// A patch's followers, for its admins (web v0.37.0): each with Invite —
+/// a follower is invited, never promoted, and the invitation sits beside
+/// the follow — and Ban, the one act that reaches a follower, on every
+/// template.
+struct FollowersView: View {
+    @EnvironmentObject private var session: QuiltSession
+    let slug: String
+    var close: (() -> Void)? = nil
+
+    @State private var followers: [PatchMember] = []
+    @State private var invitedIds: Set<String> = []
+    @State private var cursor = ""
+    @State private var loading = false
+    @State private var loaded = false
+    @State private var error: String?
+    @State private var outcome: AdminOutcome?
+    @State private var inviting: String?
+    @State private var banning: PatchMember?
+    /// The ban the sheet handed back, waiting for its sheet to go.
+    @State private var chosenBan: PendingAct?
+    @State private var confirming: PendingAct?
+    @State private var person: String?
+
+    private var runs: Bool { PatchAdmin.runs(session.standing(for: slug)) }
+
+    var body: some View {
+        List {
+            Group {
+                if !runs {
+                    Section { WebsiteOnlyNote(text: "Only this patch’s admins see who follows it.") }
+                } else {
+                    if let outcome { Section { AdminOutcomeLine(outcome: outcome, id: "followersOutcome") } }
+                    if !followers.isEmpty {
+                        Section {
+                            ForEach(followers) { row($0) }
+                            if !cursor.isEmpty {
+                                Button { Task { await load(after: cursor) } } label: {
+                                    Text("Load more").font(Font.pw.subheadlineMedium).inkAction("arrow.down.circle")
+                                }
+                                .buttonStyle(.borderless)
+                                .disabled(loading)
+                            }
+                        } footer: {
+                            Text("Followers see only this patch’s events and public pages.")
+                                .font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                        }
+                    }
+                    if let error {
+                        Section {
+                            Text(error).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
+                            Button("Try again") { Task { await load() } }
+                                .font(Font.pw.subheadlineMedium).inkAction("arrow.clockwise")
+                        }
+                    }
+                }
+            }
+            .listRows()
+        }
+        .groundedList()
+        .navigationTitle("Followers").navigationBarTitleDisplayMode(.inline)
+        .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
+        .overlay {
+            if runs && loaded && !loading && error == nil && followers.isEmpty {
+                ContentUnavailableView("No followers yet.", systemImage: "heart")
+            } else if runs && !loaded {
+                ProgressView()
+            }
+        }
+        .sheet(item: $banning, onDismiss: { confirming = chosenBan; chosenBan = nil }) { member in
+            BanSheet(name: member.name) { until in chosenBan = PendingAct(act: .ban(until: until), member: member) }
+        }
+        .confirmingAct($confirming) { asked in
+            if case .ban(let until) = asked.act { Task { await ban(asked.member, until: until) } }
+        }
+        .personDestination($person, quilt: session.quilt, close: close)
+        .task { if !loaded { await load() } }
+        .refreshable { await load() }
+    }
+
+    private func row(_ member: PatchMember) -> some View {
+        let handle = member.username ?? member.id
+        let invited = member.userId.map(invitedIds.contains) ?? false
+        return VStack(alignment: .leading, spacing: 8) {
+            AdminPersonHead(name: member.name, username: member.username, avatar: member.avatar,
+                            pill: invited ? AdminPill(text: "invited", id: "followerInvited-\(handle)") : nil) { person = $0 }
+            ActsRow(spacing: 16) {
+                // Invite only where there is a username to invite by, and
+                // only once: an open invitation wears its pill instead.
+                if !invited, let username = member.username, !username.isEmpty {
+                    Button { Task { await invite(username) } } label: {
+                        if inviting == username { ProgressView() } else {
+                            Text("Invite").font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwOnAccent).frame(minHeight: 30)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.pwAccent)
+                    .disabled(inviting != nil)
+                    .accessibilityLabel("Invite \(member.name)")
+                    .accessibilityIdentifier("followerInvite-\(handle)")
+                }
+                if PatchAdmin.mayBan(member, me: session.me?.id) {
+                    Button { banning = member } label: {
+                        Text("Ban").font(Font.pw.subheadline).foregroundStyle(Color.pwText).tapTarget()
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Ban \(member.name)")
+                    .accessibilityIdentifier("followerBan-\(handle)")
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("followerRow")
+    }
+
+    private func load(after: String? = nil) async {
+        guard runs, !loading else { loaded = true; return }
+        loading = true; error = nil
+        defer { loading = false; loaded = true }
+        do {
+            let page = try await session.api.followers(slug: slug, after: after)
+            let rows = (page.items ?? []).filter { $0.role == "follower" }
+            if after == nil { followers = rows } else {
+                let known = Set(followers.map(\.id))
+                followers += rows.filter { !known.contains($0.id) }
+            }
+            cursor = page.nextCursor ?? ""
+            if after == nil { await loadInvited() }
+        } catch APIError.unauthenticated {
+            session.signedOut()
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    /// Who has an invitation open: the members listing's `invited`, for the
+    /// patch's own admins.
+    private func loadInvited() async {
+        let page: MemberPage? = try? await session.api.get("nodes/\(slug)/members", query: [URLQueryItem(name: "limit", value: "1")])
+        if let invited = page?.invited { invitedIds = Set(invited.map(\.userId)) }
+    }
+
+    private func invite(_ username: String) async {
+        guard inviting == nil else { return }
+        inviting = username
+        outcome = nil
+        defer { inviting = nil }
+        do {
+            try await session.api.invite(slug: slug, body: PatchAdmin.InviteBody(username: username))
+            outcome = AdminOutcome(text: "Invitation sent")
+            UIAccessibility.post(notification: .announcement, argument: "Invitation sent")
+            session.adminChanged()
+            await loadInvited()
+        } catch {
+            if case APIError.unauthenticated = error { session.signedOut() }
+            outcome = AdminOutcome(text: ProposalDetailView.sentence(error, fallback: "Could not invite"), refused: true)
+        }
+    }
+
+    private func ban(_ member: PatchMember, until: Date?) async {
+        guard let userId = member.userId, let index = followers.firstIndex(where: { $0.id == member.id }) else { return }
+        withAnimation { _ = followers.remove(at: index) }
+        outcome = nil
+        let act = PatchAdmin.MemberAct.ban(until: until)
+        do {
+            try await session.api.setMember(slug: slug, userId: userId, act)
+            outcome = AdminOutcome(text: act.done)
+            UIAccessibility.post(notification: .announcement, argument: act.done)
+            session.adminChanged()
+        } catch {
+            if case APIError.unauthenticated = error { session.signedOut() }
+            withAnimation { followers.insert(member, at: min(index, followers.count)) }
+            outcome = AdminOutcome(text: ProposalDetailView.sentence(error, fallback: act.failed), refused: true)
+        }
+    }
+}
+
+// MARK: - The ban sheet
+
+/// Banning somebody, with an end or without. A toggle is the platform's way
+/// to make a date optional, where the web has a date field left empty: off
+/// is a ban with no end; on, a day from tomorrow to the server's ten-year
+/// cap. The sheet hands back the choice and closes; the room it was opened
+/// from then asks "Are you sure?", as every act there does. (A dialog asked
+/// from inside the sheet could not reliably close the sheet behind it.)
+struct BanSheet: View {
+    let name: String
+    let submit: (Date?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var ends = false
+    @State private var day: Date
+
+    private let range: ClosedRange<Date>
+
+    init(name: String, now: Date = Date(), submit: @escaping (Date?) -> Void) {
+        self.name = name
+        self.submit = submit
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        let first = calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        let last = calendar.date(byAdding: .day, value: PatchAdmin.maxBanDays, to: today) ?? first
+        range = first...last
+        _day = State(initialValue: calendar.date(byAdding: .day, value: 30, to: today) ?? first)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Toggle(isOn: $ends) { Text("Ban until").font(Font.pw.body) }
+                        .tint(Color.pwAccent)
+                        .accessibilityIdentifier("banUntilToggle")
+                    if ends {
+                        DatePicker("End", selection: $day, in: range, displayedComponents: .date)
+                            .datePickerStyle(.compact)
+                            .font(Font.pw.body)
+                            .accessibilityIdentifier("banUntilDate")
+                    } else {
+                        Text("No end").font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
+                    }
+                }
+                .listRows()
+            }
+            .groundedList()
+            .navigationTitle("Ban \(name)").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .safeAreaInset(edge: .bottom) {
+                Button(role: .destructive) {
+                    submit(ends ? day : nil)
+                    dismiss()
+                } label: {
+                    Text("Ban").font(Font.pw.headline).frame(maxWidth: .infinity, minHeight: 28)
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.red)
+                .controlSize(.large)
+                .accessibilityIdentifier("banSubmit")
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .background(.bar)
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
