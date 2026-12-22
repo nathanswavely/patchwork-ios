@@ -59,6 +59,16 @@ enum APIError: LocalizedError, Equatable {
         case .address, .response: return nil
         }
     }
+    /// A signed-in request refused because the account is suspended (web
+    /// v0.43.0): a 403 whose body says `"suspended": true`. It stays an
+    /// ordinary `.message` refusal, so every screen that shows the server's
+    /// sentence still does; this only lets the session know to ask `auth/me`
+    /// again, which is the authority on whether the account is suspended.
+    static func saysSuspended(status: Int, data: Data) -> Bool {
+        guard status == 403,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return object["suspended"] as? Bool == true
+    }
     /// What a non-2xx answer means, read from the body where the body says.
     static func from(status: Int, data: Data) -> APIError {
         if status == 401 { return .unauthenticated }
@@ -168,9 +178,7 @@ struct PatchworkAPI {
     }
     func get<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> T {
         #if DEBUG
-        if Self.isPreview {
-            return try PreviewData.response(path, query: query)
-        }
+        if Self.isPreview { return try previewing { try PreviewData.response(path, query: query) } }
         #endif
         return try Self.decode(try await json(path, query: query))
     }
@@ -179,11 +187,22 @@ struct PatchworkAPI {
     /// to keep, so it hands back none and nothing of it is ever stored.
     func getKeeping<T: Decodable>(_ path: String, query: [URLQueryItem] = []) async throws -> (T, Data?) {
         #if DEBUG
-        if Self.isPreview { return (try PreviewData.response(path, query: query), nil) }
+        if Self.isPreview { return (try previewing { try PreviewData.response(path, query: query) }, nil) }
         #endif
         let data = try await json(path, query: query)
         return (try Self.decode(data), data)
     }
+    #if DEBUG
+    /// A fixture's answer, with the fixtures' suspended refusal announced
+    /// the way `refusal(status:data:)` announces the network's.
+    private func previewing<T>(_ answer: () throws -> T) throws -> T {
+        do { return try answer() }
+        catch let error as APIError where error == PreviewData.suspendedRefusal {
+            Self.announceSuspension(host: base.host())
+            throw error
+        }
+    }
+    #endif
     static func decode<T: Decodable>(_ data: Data) throws -> T {
         do { return try decoder().decode(T.self, from: data) }
         catch { throw APIError.response }
@@ -195,7 +214,7 @@ struct PatchworkAPI {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.response }
-        guard (200..<300).contains(http.statusCode) else { throw APIError.from(status: http.statusCode, data: data) }
+        guard (200..<300).contains(http.statusCode) else { throw refusal(status: http.statusCode, data: data) }
         return data
     }
     /// A write. Three of them exist — ask for a code, answer it, and let go —
@@ -261,7 +280,7 @@ struct PatchworkAPI {
     /// One request for every non-GET this client makes.
     private func write(_ method: String, _ path: String, payload: Data?) async throws -> Data {
         #if DEBUG
-        if Self.isPreview { return Data(try PreviewData.write(method, path, body: payload).utf8) }
+        if Self.isPreview { return Data(try previewing { try PreviewData.write(method, path, body: payload) }.utf8) }
         #endif
         var request = URLRequest(url: Self.requestURL(base: base, path: path))
         request.httpMethod = method
@@ -271,8 +290,18 @@ struct PatchworkAPI {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.response }
-        guard (200..<300).contains(http.statusCode) else { throw APIError.from(status: http.statusCode, data: data) }
+        guard (200..<300).contains(http.statusCode) else { throw refusal(status: http.statusCode, data: data) }
         return data
+    }
+    /// A non-2xx answer as an error. A suspended account's refusal is also
+    /// announced, for the session that holds this quilt's account (see
+    /// `QuiltSession.suspensionReported`).
+    func refusal(status: Int, data: Data) -> APIError {
+        if APIError.saysSuspended(status: status, data: data) { Self.announceSuspension(host: base.host()) }
+        return APIError.from(status: status, data: data)
+    }
+    static func announceSuspension(host: String?) {
+        NotificationCenter.default.post(name: .patchworkSuspended, object: nil, userInfo: ["host": host ?? ""])
     }
     /// A write's address. The path may arrive already percent-encoded — a
     /// reaction's emoji rides it as `%E2%9D%A4%EF%B8%8F` — and
@@ -417,20 +446,26 @@ struct PatchworkAPI {
     /// every other one is, so a 401 is still the signed-out state.
     func download(_ path: String) async throws -> Download {
         #if DEBUG
-        if Self.isPreview { return try PreviewData.download(path) }
+        if Self.isPreview { return try previewing { try PreviewData.download(path) } }
         #endif
         var request = URLRequest(url: base.appendingPathComponent("api/v1/" + path))
         // A seamrip is a whole quilt; the request timeout is not its budget.
         request.timeoutInterval = 120
         let (data, response) = try await Self.session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.response }
-        guard (200..<300).contains(http.statusCode) else { throw APIError.from(status: http.statusCode, data: data) }
+        guard (200..<300).contains(http.statusCode) else { throw refusal(status: http.statusCode, data: data) }
         var headers: [String: String] = [:]
         for (key, value) in http.allHeaderFields {
             if let key = key as? String, let value = value as? String { headers[key.lowercased()] = value }
         }
         return Download(data: data, headers: headers)
     }
+}
+
+extension Notification.Name {
+    /// Some quilt refused a request because the account is suspended. The
+    /// `host` in its user info says which quilt.
+    static let patchworkSuspended = Notification.Name("patchworkSuspended")
 }
 
 /// A file the quilt handed over, and what it said about it.

@@ -711,6 +711,9 @@ struct GovernanceOverview: Decodable {
     /// Open proposals whose electorate holds this reader and that hold no
     /// ballot of theirs. Zero for a follower and for nobody signed in.
     var needsVote: Int? = nil
+    /// Open sense checks, which `openProposals` no longer counts (web
+    /// v0.43.0): a question is not a proposal waiting on anybody.
+    var openSenseChecks: Int? = nil
     var leadershipLabel: String {
         switch rules?.leadershipModel {
         case "maintainer": return "Maintainer"
@@ -831,6 +834,31 @@ struct Proposal: Decodable, Identifiable, Hashable {
     /// A removal (web v0.37.0): the other proposal about a person, a
     /// membership proposal told apart from a nomination by this.
     var removal: ProposalRemoval? = nil
+    /// A sense check (web v0.43.0): a question put to the members that
+    /// decides nothing. `true` or `false` on a list row, the whole object on
+    /// the proposal's own page, absent on anything older.
+    var senseCheck: SenseMark? = nil
+    /// A reject here must say why: the frozen terms ask, and there is a
+    /// ballot to cast. False everywhere else.
+    var rejectNeedsReason: Bool? = nil
+    /// The comment the reader's own reject was posted with, while it exists.
+    /// A reader holding one may change their vote back to reject without
+    /// writing another.
+    var myReasonCommentId: String? = nil
+    /// Why the voter list is or is not names, for this reader: `shown`,
+    /// `after_close`, `withdrawn`, `room_only` or `never` (a removal only).
+    var voterNames: String? = nil
+    var isSenseCheck: Bool {
+        switch senseCheck {
+        case .row, .detail: return true
+        case .no, nil: return false
+        }
+    }
+    /// The counts and the reader's answer, which only the detail carries.
+    var sense: SenseCheck? {
+        if case .detail(let sense) = senseCheck { return sense }
+        return nil
+    }
     var ballots: Int { (approveCount ?? 0) + (rejectCount ?? 0) + (abstainCount ?? 0) }
     /// Born applied under admin-decides rules: a direct change, not a vote
     /// nobody turned up to (web ADR 041). The detail says so off its voter
@@ -846,6 +874,9 @@ struct Proposal: Decodable, Identifiable, Hashable {
     /// carries both times they tell the two apart. The web reads the voter
     /// list alone and calls the request "Applied by" its author.
     var isDirectChange: Bool {
+        // A sense check's page sends an empty voter list too: it has no
+        // ballot at all, and was applied by nobody.
+        if isSenseCheck { return false }
         if let voters {
             guard VoteRules.effectiveState(self) == "in_effect", voters.isEmpty, !isElection else { return false }
             if let applied = appliedAt.flatMap(PatchworkEvent.parseDate), let created = createdAt.flatMap(PatchworkEvent.parseDate) {
@@ -861,6 +892,9 @@ struct Proposal: Decodable, Identifiable, Hashable {
     /// schema's terminal `rejected` without anybody having rejected anything
     /// (web ADR 097, ADR 051).
     var outcome: String {
+        // Read first: a closed sense check carries the schema's `withdrawn`
+        // without anybody having withdrawn it.
+        if isSenseCheck { return SenseRules.rowWord(self) }
         if isDirectChange { return "applied" }
         if state == "lapsed" { return "lapsed" }
         if state == "unsettled" { return "unsettled" }
@@ -912,6 +946,65 @@ struct ProposalRemoval: Decodable, Hashable {
         text += " They don’t vote on it."
         if interimBan == true { text += " An admin banned them while the vote runs. If it doesn’t pass, they are back as they were." }
         return text
+    }
+}
+
+/// `sense_check` in either of its shapes. A list row and the answer to a
+/// create say only whether it is one; the proposal's own page sends the
+/// counts. Anything else reads as not one rather than failing the whole
+/// proposal, because a proposal that will not decode is a screen of errors.
+enum SenseMark: Decodable, Hashable {
+    case no, row, detail(SenseCheck)
+    init(from decoder: Decoder) throws {
+        if let single = try? decoder.singleValueContainer(), let flag = try? single.decode(Bool.self) {
+            self = flag ? .row : .no
+            return
+        }
+        if let sense = try? SenseCheck(from: decoder) {
+            self = .detail(sense)
+            return
+        }
+        self = .no
+    }
+}
+
+/// The detail's `sense_check` object. Counts, never names: nothing in it
+/// says who answered what, and nothing here asks.
+struct SenseCheck: Decodable, Hashable {
+    var open = false
+    var closesAt: String? = nil
+    var good = 0
+    var better = 0
+    var rethink = 0
+    var answered = 0
+    var members = 0
+    /// `good`, `better`, `rethink`, or nothing.
+    var myAnswer: String? = nil
+    var canAnswer = false
+
+    init(open: Bool = false, closesAt: String? = nil, good: Int = 0, better: Int = 0, rethink: Int = 0,
+         answered: Int = 0, members: Int = 0, myAnswer: String? = nil, canAnswer: Bool = false) {
+        self.open = open; self.closesAt = closesAt
+        self.good = good; self.better = better; self.rethink = rethink
+        self.answered = answered; self.members = members
+        self.myAnswer = myAnswer; self.canAnswer = canAnswer
+    }
+    private enum CodingKeys: String, CodingKey { case open, closesAt, counts, answered, members, myAnswer, canAnswer }
+    private struct Counts: Decodable { var good: Int?; var better: Int?; var rethink: Int? }
+    /// Every field read on its own, so one odd value costs that value and
+    /// not the proposal it rides on.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        open = ((try? container.decodeIfPresent(Bool.self, forKey: .open)) ?? nil) ?? false
+        closesAt = (try? container.decodeIfPresent(String.self, forKey: .closesAt)) ?? nil
+        let counts = (try? container.decodeIfPresent(Counts.self, forKey: .counts)) ?? nil
+        good = counts?.good ?? 0
+        better = counts?.better ?? 0
+        rethink = counts?.rethink ?? 0
+        answered = ((try? container.decodeIfPresent(Int.self, forKey: .answered)) ?? nil) ?? 0
+        members = ((try? container.decodeIfPresent(Int.self, forKey: .members)) ?? nil) ?? 0
+        myAnswer = (try? container.decodeIfPresent(String.self, forKey: .myAnswer)) ?? nil
+        canAnswer = ((try? container.decodeIfPresent(Bool.self, forKey: .canAnswer)) ?? nil) ?? false
     }
 }
 
@@ -1092,6 +1185,11 @@ struct User: Decodable, Hashable, Identifiable {
     /// suggestion from somebody holding it joins the quilt at once rather
     /// than waiting for an admin.
     var trustedContributor: Bool? = nil
+    /// Set while the account is suspended (web v0.43.0). `auth/me` carries
+    /// it; the sign-in answers do not, which is why a sign-in reads
+    /// `auth/me` before it believes anything.
+    var suspendedAt: String? = nil
+    var isSuspended: Bool { !(suspendedAt ?? "").isEmpty }
     /// The name to print, the way a steward's is printed: what they filled in,
     /// or the handle with its at sign so a bare word is never mistaken for a
     /// display name nobody chose.

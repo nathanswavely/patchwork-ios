@@ -360,17 +360,30 @@ enum ProposalPosting {
     /// open proposal that is not an election — in the states the web's
     /// banner carries the button in. The server would also take it from a
     /// patch admin; deciding somebody else's proposal stays the website's.
-    static func mayWithdraw(_ proposal: Proposal, me: String?) -> Bool {
+    ///
+    /// A sense check is taken back while it is sounding, and only while its
+    /// window is still running: the server refuses once the clock has run
+    /// out, even before the sweep has closed it.
+    static func mayWithdraw(_ proposal: Proposal, me: String?, now: Date = Date()) -> Bool {
         guard let me, !me.isEmpty, proposal.authorId == me else { return false }
         guard proposal.status == "open", !proposal.isElection else { return false }
+        if proposal.isSenseCheck {
+            return SenseRules.isOpen(proposal) && VoteRules.timeLeft(proposal.votingEndsAt, now: now) != .ended
+        }
         return ["voting", "awaiting_admin", "elsewhere"].contains(VoteRules.effectiveState(proposal))
     }
 
     static let withdrawLabel = "Withdraw this proposal"
+    static let withdrawSenseLabel = "Withdraw this sense check"
+    static func withdrawLabel(_ proposal: Proposal) -> String { proposal.isSenseCheck ? withdrawSenseLabel : withdrawLabel }
     /// The web's confirmation asks "Are you sure?" and confirms with
     /// "Withdraw"; the second line says what the server then does.
     static let withdrawQuestion = "Are you sure?"
     static let withdrawMessage = "It cannot be reopened, and everyone taking part is told it was withdrawn."
+    /// Withdrawing a sense check tells no members, so the line that says
+    /// everyone is told would be untrue there.
+    static let withdrawSenseMessage = "It cannot be reopened."
+    static func withdrawMessage(_ proposal: Proposal) -> String { proposal.isSenseCheck ? withdrawSenseMessage : withdrawMessage }
 }
 
 /// A proposal being written.

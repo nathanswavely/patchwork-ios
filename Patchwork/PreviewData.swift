@@ -352,6 +352,8 @@ enum PreviewData {
     static func signOut() {
         signedIn = false
         account = sampleAccount
+        appeal = freshAppeal
+        accountReads = 0
         held = [:]
         requested = []
         invited = []
@@ -372,6 +374,81 @@ enum PreviewData {
         batchPredatesSession = true
         stepUpOpen = false
         resetPeople()
+    }
+
+    // MARK: A suspended account
+
+    /// `--preview-suspended` suspends the fixture account once it signs in
+    /// (web v0.43.0): `auth/me` carries the date, the routes the server lets
+    /// such a session reach answer as usual, a public read is answered, and
+    /// every other write and account read is refused the way
+    /// `middleware.writeSuspended` refuses it. `--preview-appeal-answered`
+    /// starts it with an appeal the stewards have answered, and
+    /// `--preview-suspended-late` leaves the date off the first `auth/me`,
+    /// so the refusal that follows is what turns the page over.
+    private static let suspendedLaunch = ProcessInfo.processInfo.arguments.contains("--preview-suspended")
+    private static let appealAnsweredLaunch = ProcessInfo.processInfo.arguments.contains("--preview-appeal-answered")
+    private static let suspendedLateLaunch = ProcessInfo.processInfo.arguments.contains("--preview-suspended-late")
+    static let suspendedSince = "2026-12-10T15:00:00Z"
+    private static var suspended: Bool { suspendedLaunch && signedIn }
+    /// How many times `auth/me` has been read this session.
+    private static var accountReads = 0
+    private static var freshAppeal: [String: Any]? {
+        guard appealAnsweredLaunch else { return nil }
+        return ["status": "answered", "body": "I think this was a mistake.",
+                "reply": "We looked again. The suspension stands until January.",
+                "created_at": "2026-12-11T09:00:00Z", "updated_at": "2026-12-12T09:00:00Z"]
+    }
+    private static var appeal: [String: Any]? = freshAppeal
+
+    /// The server's refusal, word for word; `PatchworkAPI` announces it to
+    /// the session as it would one from the network.
+    static let suspendedRefusal = APIError.message("Your account has been suspended", status: 403)
+
+    /// `middleware.suspendedRoutes`.
+    private static let suspendedRoutes: Set<String> = [
+        "GET auth/me", "POST auth/logout", "GET users/me/suspension", "POST users/me/suspension/appeal",
+        "GET users/me/export", "DELETE users/me", "GET auth/step-up", "POST auth/step-up/begin",
+        "POST auth/step-up/finish", "POST auth/step-up/recovery",
+        "POST auth/webauthn/register/begin", "POST auth/webauthn/register/finish",
+    ]
+    /// The reads that are about the account rather than the quilt.
+    private static func accountOnly(_ path: String) -> Bool {
+        ["me/", "users/me", "auth/", "notifications", "gazetteer/"].contains { path.hasPrefix($0) }
+    }
+        private static func suspendedMayReach(_ method: String, _ path: String) -> Bool {
+        suspendedRoutes.contains("\(method) \(path)")
+    }
+
+    /// `auth/me`: the account, dated while it is suspended. The late launch
+    /// answers its first read without the date.
+    private static var accountAnswer: String {
+        guard suspended, !(suspendedLateLaunch && accountReads <= 1) else { return account }
+        var fields = accountFields
+        fields["suspended_at"] = suspendedSince
+        return serialize(fields)
+    }
+
+    private static var suspensionJSON: String {
+        guard suspended else { return #"{"suspended_at":null,"appeal":null}"# }
+        return serialize(["suspended_at": suspendedSince, "appeal": appeal.map { $0 as Any } ?? NSNull()])
+    }
+
+    /// `AppealSuspension`, in its order and words.
+    private static func appealWrite(_ fields: [String: Any]) throws -> String {
+        guard signedIn else { throw APIError.unauthenticated }
+        guard suspended else { throw APIError.message("this account is not suspended", status: 403) }
+        let body = ((fields["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { throw APIError.message("body is required", status: 400) }
+        guard body.unicodeScalars.count <= SuspensionRules.appealLimit else {
+            throw APIError.message("body must be 4000 characters or fewer", status: 400)
+        }
+        if appeal?["status"] as? String == "pending" {
+            throw APIError.message("your appeal is already waiting for an answer", status: 409)
+        }
+        let now = stamp(minutesAgo: 0)
+        appeal = ["status": "pending", "body": body, "reply": "", "created_at": now, "updated_at": now]
+        return serialize(appeal ?? [:])
     }
 
     // MARK: The account's own security
@@ -496,6 +573,7 @@ enum PreviewData {
 
     /// The two files a reader takes away, with the names the server gives them.
     static func download(_ path: String) throws -> Download {
+        if suspended && !suspendedMayReach("GET", path) { throw suspendedRefusal }
         guard signedIn else { throw APIError.unauthenticated }
         switch path {
         case "users/me/export":
@@ -530,9 +608,9 @@ enum PreviewData {
         var read: Bool
     }
 
-    /// Six rows across the categories, newest first — the order the server
+    /// Seven rows across the categories, newest first — the order the server
     /// serves them in (`ORDER BY id DESC`). Two are unread, one points at a
-    /// patch, one at an event, one at a proposal, one at a charter, one at
+    /// patch, one at an event, one at a proposal, one at a sense check, one at a charter, one at
     /// a notice on the Repair Cafe's board (the patch the fixture reader is
     /// a member of, so the notice is theirs to read), and the warning
     /// carries no link at all, because there is nowhere in this app to send
@@ -575,6 +653,14 @@ enum PreviewData {
                   body: "Both irons are back from repair and on the bench by the window.",
                   link: "/patches/\(memberSlug)/noticeboard/notice-r1",
                   minutesAgo: 9 * 24 * 60, read: true),
+            // A type this app has no word of its own for (web v0.43.0): the
+            // server's title and body are drawn, and its link opens the
+            // sense check here.
+            Notif(id: "notif-11", type: "proposal.sense_check",
+                  title: "Imani Osei asked a sense check",
+                  body: "Should the studio open on Sundays?",
+                  link: "/patches/common-thread/governance/demo-sense-open",
+                  minutesAgo: 11 * 24 * 60, read: true),
             Notif(id: "notif-1", type: "account.warned",
                   title: "A moderator sent you a warning",
                   body: "Warnings are read and answered on the quilt’s website.",
@@ -1492,6 +1578,8 @@ enum PreviewData {
         var username: String
         var value: String
         var counted = true
+        /// The comment a reject was posted with (web v0.43.0).
+        var reasonCommentId: String? = nil
     }
 
     private struct FixtureCandidate {
@@ -1549,6 +1637,13 @@ enum PreviewData {
         var proposedBody = ""
         var proposedTitle = ""
         var aiUse: String? = nil
+        /// A sense check (web v0.43.0): `open`/`sounding` while it asks,
+        /// `withdrawn`/`sounded` once its clock has closed it. Its answers
+        /// are by user id, and only ever served as counts.
+        var senseCheck = false
+        var senseAnswers: [String: String] = [:]
+        /// Its frozen terms ask a reject to say why.
+        var rejectNeedsReason = false
         var isElection: Bool { seats > 0 }
     }
 
@@ -1628,6 +1723,47 @@ enum PreviewData {
                 ballots: [FixtureBallot(userId: "l1", name: "Dee Ramos", username: "dee", value: "approve"),
                           FixtureBallot(userId: "l2", name: "Ade Bello", username: "ade", value: "approve")],
                 eligible: 5, quorum: 0),
+            // Web v0.43.0's four: a sense check open, one closed, one the
+            // reader asked, a vote whose rejects must say why, and a removal
+            // whose voters' names are kept back while it runs. All older than
+            // the other open ones, so the rows the older tests open stay at
+            // the top of the list; the reader already holds a ballot on both
+            // votes, so the count of what needs their vote does not move.
+            FixtureProposal(
+                id: "demo-proposal-consensus", slug: "common-thread", nodeId: "demo-patch", title: "Lend the big loom to the school",
+                body: "The primary school has asked to borrow the big loom for a term.",
+                author: "Rowan Hale", authorId: "u1", createdMinutesAgo: 10 * day, endsInMinutes: 4 * day,
+                ballots: [FixtureBallot(userId: "u1", name: "Rowan Hale", username: "rowan", value: "approve"),
+                          FixtureBallot(userId: "u2", name: "Imani Osei", username: "imani", value: "approve"),
+                          FixtureBallot(userId: "u5", name: "Mara Quinn", username: "mara", value: "reject", reasonCommentId: "comment-reason-1"),
+                          FixtureBallot(userId: me, name: "Sample Reader", username: "samplereader", value: "approve")],
+                method: "consensus", rejectNeedsReason: true),
+            FixtureProposal(
+                id: "demo-sense-open", slug: "common-thread", nodeId: "demo-patch", title: "Should the studio open on Sundays?",
+                body: "A few of us would come on Sunday afternoons. Would anybody else?",
+                type: "other", author: "Imani Osei", authorId: "u2", state: "sounding",
+                createdMinutesAgo: 11 * day, endsInMinutes: 3 * day,
+                senseCheck: true, senseAnswers: ["u1": "good", "u2": "better", "u3": "good"]),
+            FixtureProposal(
+                id: "demo-sense-mine", slug: "common-thread", nodeId: "demo-patch", title: "Should the tool swap move to the first Sunday?",
+                body: "Saturdays are crowded. Would the first Sunday of the month suit more people?",
+                type: "other", author: "Sample Reader", authorId: me, state: "sounding",
+                createdMinutesAgo: 12 * day, endsInMinutes: 2 * day, senseCheck: true),
+            FixtureProposal(
+                id: "demo-removal-open", slug: "common-thread", nodeId: "demo-patch", title: "Remove theo from the studio",
+                body: "Tools keep going missing on theo's evenings.",
+                type: "membership", author: "Rowan Hale", authorId: "u1", createdMinutesAgo: 13 * day, endsInMinutes: 1 * day,
+                ballots: [FixtureBallot(userId: "u1", name: "Rowan Hale", username: "rowan", value: "approve"),
+                          FixtureBallot(userId: "u2", name: "Imani Osei", username: "imani", value: "reject"),
+                          FixtureBallot(userId: me, name: "Sample Reader", username: "samplereader", value: "abstain")],
+                targetName: "theo", targetId: "u3", removal: "remove"),
+            FixtureProposal(
+                id: "demo-sense-closed", slug: "common-thread", nodeId: "demo-patch", title: "Should the studio stock its own clay?",
+                body: "Buying clay together would be cheaper. Is it worth the shelf space?",
+                type: "other", author: "Rowan Hale", authorId: "u1", status: "withdrawn", state: "sounded",
+                createdMinutesAgo: 30 * day, endsInMinutes: -5 * day,
+                senseCheck: true, senseAnswers: ["u1": "good", "u2": "good", "u3": "good", "u5": "good",
+                                                 "u7": "better", me: "better", "u9": "rethink"]),
             // The Film Club's admins decide (a `--preview-admin` launch is
             // one of them): a member's request waiting on the maintainer,
             // and a vote the members carried before the club handed its
@@ -1664,6 +1800,11 @@ enum PreviewData {
                 // A reply to a reply: the third level the thread draws.
                 FixtureComment(id: "comment-4", body: "I can cover the second Tuesday.",
                                authorId: "u1", authorName: "Rowan Hale", createdMinutesAgo: 10 * 60, parentId: "comment-3",
+                               reactions: [:]),
+            ],
+            "demo-proposal-consensus": [
+                FixtureComment(id: "comment-reason-1", body: "The school can borrow it, but not over the winter show.",
+                               authorId: "u5", authorName: "Mara Quinn", createdMinutesAgo: 5 * day, parentId: nil,
                                reactions: [:]),
             ],
             "demo-proposal-6": [
@@ -1727,10 +1868,23 @@ enum PreviewData {
             fields["election_turnout"] = NSNull()
         }
         fields["i_abstained"] = !reader.isEmpty && p.abstainers.contains(reader)
-        fields["voters"] = p.ballots.map { b -> [String: Any] in
-            ["user_id": b.userId, "display_name": b.name, "username": b.username, "value": b.value, "counted": b.counted]
-        }
-        fields["my_vote"] = p.ballots.first { !reader.isEmpty && $0.userId == reader }?.value ?? ""
+        // A removal keeps its names back (web v0.43.0): each counted ballot
+        // is an entry with nobody's name on it, and no reason to follow.
+        let names = voterNames(p)
+        fields["voter_names"] = names
+        fields["voters"] = names != "shown"
+            ? p.ballots.filter(\.counted).map { b -> [String: Any] in
+                ["user_id": "", "display_name": "", "username": "", "value": b.value, "counted": true, "withheld": true,
+                 "reason_comment_id": NSNull()]
+            }
+            : p.ballots.map { b -> [String: Any] in
+                ["user_id": b.userId, "display_name": b.name, "username": b.username, "value": b.value, "counted": b.counted,
+                 "reason_comment_id": liveReason(b, on: p).map { $0 as Any } ?? NSNull()]
+            }
+        let mine = p.ballots.first { !reader.isEmpty && $0.userId == reader }
+        fields["my_vote"] = mine?.value ?? ""
+        fields["reject_needs_reason"] = p.rejectNeedsReason && open
+        fields["my_reason_comment_id"] = mine.flatMap { liveReason($0, on: p) }.map { $0 as Any } ?? NSNull()
         fields["eligible_voters"] = p.eligible
         fields["can_vote"] = open && inRoom(p.slug)
         fields["voting_terms"] = [
@@ -1759,14 +1913,68 @@ enum PreviewData {
             fields["doc_text_hidden"] = false
             fields["current_doc_content"] = currentText(slug: p.slug, target: p.targetDoc)
         }
+        // A sense check has no ballot, so everything that describes one is
+        // made inert, as `GetProposal` does, and the counts ride its own object.
+        if p.senseCheck {
+            let counts = senseCounts(p)
+            let mine = reader.isEmpty ? nil : p.senseAnswers[reader]
+            fields["sense_check"] = [
+                "open": senseOpen(p), "closes_at": instant(minutesFromNow: p.endsInMinutes),
+                "counts": ["good": counts.good, "better": counts.better, "rethink": counts.rethink],
+                "answered": counts.good + counts.better + counts.rethink, "members": p.eligible,
+                "my_answer": mine.map { $0 as Any } ?? NSNull(),
+                "can_answer": senseOpen(p) && inRoom(p.slug),
+            ] as [String: Any]
+            fields["voters"] = [] as [Any]
+            fields["voter_names"] = "shown"
+            (fields["approve_count"], fields["reject_count"], fields["abstain_count"]) = (0, 0, 0)
+            fields["my_vote"] = ""
+            fields["can_vote"] = false
+            fields["can_decide"] = false
+            fields["advisory"] = false
+            fields["reject_needs_reason"] = false
+            fields["my_reason_comment_id"] = NSNull()
+            fields["eligible_voters"] = 0
+            fields["applied_at"] = ""
+        }
         return fields
+    }
+
+    /// `voterNamesFor`: a removal's names are kept back while it runs, and
+    /// afterwards from the person it was about and from outside the room.
+    private static func voterNames(_ p: FixtureProposal) -> String {
+        guard !p.removal.isEmpty else { return "shown" }
+        if p.status == "open" { return "after_close" }
+        if p.status == "withdrawn" { return "withdrawn" }
+        if signedIn && p.targetId == me { return "never" }
+        return inRoom(p.slug) ? "shown" : "room_only"
+    }
+
+    /// A reject's reason, while its comment is still in the thread.
+    private static func liveReason(_ ballot: FixtureBallot, on p: FixtureProposal) -> String? {
+        guard ballot.value == "reject", let id = ballot.reasonCommentId,
+              (threads[p.id] ?? []).contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    /// Answers are taken while it sounds and its clock runs; one with no
+    /// clock is closed, as the server's boundary rule has it.
+    private static func senseOpen(_ p: FixtureProposal) -> Bool {
+        p.status == "open" && p.state == "sounding" && (p.endsInMinutes ?? 0) > 0
+    }
+
+    private static func senseCounts(_ p: FixtureProposal) -> (good: Int, better: Int, rethink: Int) {
+        let values = Array(p.senseAnswers.values)
+        return (values.filter { $0 == "good" }.count, values.filter { $0 == "better" }.count, values.filter { $0 == "rethink" }.count)
     }
 
     /// A list row: no viewer fields and no election's slate, as the list sends.
     private static func listFields(_ p: FixtureProposal) -> [String: Any] {
-        let counted = p.ballots.filter(\.counted)
-        // A removal says which in a word on the list (`omitempty`).
-        let fields: [String: Any] = p.removal.isEmpty ? [:] : ["removal": p.removal]
+        let counted = p.senseCheck ? [] : p.ballots.filter(\.counted)
+        // A removal says which in a word on the list (`omitempty`); every
+        // row says whether it is a sense check.
+        var fields: [String: Any] = p.removal.isEmpty ? [:] : ["removal": p.removal]
+        fields["sense_check"] = p.senseCheck
         return fields.merging([
             "id": p.id, "node_id": p.nodeId, "author_id": p.authorId, "title": p.title, "body": p.body,
             "status": p.status, "state": p.state, "proposal_type": p.type, "duration_hours": 168,
@@ -1804,7 +2012,7 @@ enum PreviewData {
     /// `awaiting_your_vote`, one count as on the server.
     private static func awaitingVote(_ slug: String) -> Int {
         proposals.filter { $0.slug == slug }.filter { p in
-            guard p.status == "open", p.state == "voting", inRoom(slug) else { return false }
+            guard p.status == "open", p.state == "voting", !p.senseCheck, inRoom(slug) else { return false }
             if p.isElection { return p.phase == "voting" && !p.candidates.contains { $0.approvers.contains(me) } && !p.abstainers.contains(me) }
             return !p.ballots.contains { $0.userId == me }
         }.count
@@ -1815,7 +2023,9 @@ enum PreviewData {
     private static func overviewJSON(_ slug: String, base: String) -> String {
         guard var object = (try? JSONSerialization.jsonObject(with: Data(base.utf8))) as? [String: Any] else { return base }
         let mine = proposals.filter { $0.slug == slug }
-        object["open_proposals"] = mine.filter { $0.status == "open" }.count
+        // Sense checks are counted apart: a question is not an open proposal.
+        object["open_proposals"] = mine.filter { $0.status == "open" && !$0.senseCheck }.count
+        object["open_sense_checks"] = mine.filter { $0.senseCheck && senseOpen($0) }.count
         object["needs_vote"] = awaitingVote(slug)
         if let election = mine.first(where: { $0.isElection && $0.phase == "nominating" && $0.status == "open" }) {
             object["election"] = ["id": election.id, "phase": "nominating", "seats": election.seats,
@@ -1844,6 +2054,8 @@ enum PreviewData {
             "parent_id": c.parentId.map { $0 as Any } ?? NSNull(),
             "replies": all.filter { $0.parentId == c.id }.map { commentJSON($0, in: all) },
             "reactions": reactions,
+            // `voteReasonExpr`: some reject on the proposal is linked to it.
+            "vote_reason": proposals.contains { p in p.ballots.contains { $0.value == "reject" && $0.reasonCommentId == c.id } },
         ]
     }
 
@@ -1896,7 +2108,13 @@ enum PreviewData {
             var p = proposals[index]
             switch (method, Array(parts.dropFirst(2))) {
             case ("DELETE", []):
-                // `WithdrawProposal`, in its order.
+                // `WithdrawProposal`, in its order. A sense check past its
+                // window is closed first, and closed is closed.
+                if p.senseCheck, p.status == "open", !senseOpen(p) {
+                    (p.status, p.state) = ("withdrawn", "sounded")
+                    proposals[index] = p
+                    throw APIError.message("this sense check has closed", status: 409)
+                }
                 guard p.status == "open" else { throw APIError.message("can only withdraw open proposals", status: 400) }
                 guard !p.isElection else {
                     throw APIError.message("an election cannot be withdrawn: the calendar opens it and the electorate closes it (docs/adr/051)", status: 409)
@@ -1907,14 +2125,33 @@ enum PreviewData {
                 proposals[index] = p
                 return #"{"status":"withdrawn"}"#
             case ("POST", ["vote"]):
+                guard !p.senseCheck else { throw APIError.message("a sense check has no ballot", status: 409) }
                 guard p.status == "open" else { throw APIError.message("proposal is not open for voting", status: 400) }
                 guard inRoom(p.slug) else { throw APIError.message("must be member of node to vote", status: 403) }
                 let value = (fields["value"] as? String) ?? ""
                 guard ["approve", "reject", "abstain"].contains(value) else {
                     throw APIError.message("value must be approve, reject, or abstain", status: 400)
                 }
+                // A reject that must say why (web v0.43.0): posted as a
+                // comment by the voter, and the ballot linked to it. A live
+                // reason already held is kept; a change away unlinks it, and
+                // the comment stays.
+                var reason = p.ballots.first { $0.userId == me }.flatMap { liveReason($0, on: p) }
+                if value == "reject" && p.rejectNeedsReason && p.state == "voting" && reason == nil {
+                    let text = ((fields["reason"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { throw APIError.message("a reject on this proposal needs a reason", status: 400) }
+                    guard text.unicodeScalars.count <= VoteRules.reasonLimit else {
+                        throw APIError.message("a reason is at most 2000 characters", status: 400)
+                    }
+                    commentSerial += 1
+                    let comment = FixtureComment(id: "comment-\(commentSerial)", body: text, authorId: me, authorName: myName,
+                                                 createdMinutesAgo: 0, parentId: nil, reactions: [:])
+                    threads[p.id, default: []].append(comment)
+                    reason = comment.id
+                }
                 p.ballots.removeAll { $0.userId == me }
-                p.ballots.append(FixtureBallot(userId: me, name: myName, username: "samplereader", value: value))
+                p.ballots.append(FixtureBallot(userId: me, name: myName, username: "samplereader", value: value,
+                                               reasonCommentId: value == "reject" ? reason : nil))
                 proposals[index] = p
                 return "{\"status\":\"ok\",\"vote_id\":\"vote-\(p.ballots.count)\"}"
             case ("PUT", ["ballot"]):
@@ -1968,6 +2205,28 @@ enum PreviewData {
                 p.candidates.removeAll { $0.userId == me }
                 proposals[index] = p
                 return ""
+            case ("PUT", ["sense-answer"]), ("DELETE", ["sense-answer"]):
+                // `senseAnswerGate`, in its order and words.
+                guard p.senseCheck else { throw APIError.message("this proposal is not a sense check", status: 409) }
+                guard senseOpen(p) else { throw APIError.message("this sense check has closed", status: 409) }
+                guard inRoom(p.slug) else { throw APIError.message("only this patch's members can answer a sense check", status: 403) }
+                if method == "PUT" {
+                    let answer = (fields["answer"] as? String) ?? ""
+                    guard ["good", "better", "rethink"].contains(answer) else {
+                        throw APIError.message("answer must be good, better or rethink", status: 400)
+                    }
+                    p.senseAnswers[me] = answer
+                } else {
+                    p.senseAnswers[me] = nil
+                }
+                proposals[index] = p
+                return #"{"status":"ok"}"#
+            case ("POST", ["decide"]) where p.senseCheck:
+                throw APIError.message("a sense check decides nothing, so there is nothing for an admin to decide", status: 409)
+            case ("POST", ["open-vote"]) where p.senseCheck:
+                throw APIError.message("a sense check has no ballot", status: 409)
+            case ("POST", ["apply"]) where p.senseCheck:
+                throw APIError.message("a sense check decides nothing, so there is nothing to apply", status: 409)
             case ("POST", ["decide"]):
                 // `DecideProposal`: the body first, then `maintainerDecidable`.
                 let decision = (fields["decision"] as? String) ?? ""
@@ -3707,6 +3966,8 @@ enum PreviewData {
     /// and everything else is still a `POST`.
     static func write(_ method: String, _ path: String, body: Data?) throws -> String {
         let fields = (try? JSONSerialization.jsonObject(with: body ?? Data())) as? [String: Any] ?? [:]
+        if method == "POST", path == "users/me/suspension/appeal" { return try appealWrite(fields) }
+        if suspended && !suspendedMayReach(method, path) { throw suspendedRefusal }
         if let answer = try invitationWrite(method, path) { return answer }
         if let answer = try claimWrite(method, path, fields: fields) { return answer }
         if let answer = try adminWrite(method, path, fields: fields) { return answer }
@@ -3778,7 +4039,28 @@ enum PreviewData {
         }
     }
 
+    /// Every read, past the suspended account's gate.
     static func response<T: Decodable>(_ path: String, query: [URLQueryItem] = []) throws -> T {
+        if path == "users/me/suspension" {
+            guard signedIn else { throw APIError.unauthenticated }
+            return try decodeFixture(suspensionJSON)
+        }
+        // A read only an account makes is refused as suspended. A public
+        // read is answered: the app makes none of them as this account
+        // while it is held apart, so they need not be a visitor's. Reads run
+        // side by side, so this is a test of the path, never a change to
+        // `signedIn` while one is under way.
+        if suspended && !suspendedMayReach("GET", path) && accountOnly(path) { throw suspendedRefusal }
+        return try read(path, query: query)
+    }
+
+    private static func decodeFixture<T: Decodable>(_ json: String) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(T.self, from: Data(json.utf8))
+    }
+
+    private static func read<T: Decodable>(_ path: String, query: [URLQueryItem]) throws -> T {
         let patch = #"{"id":"demo-patch","name":"Common Thread Studio","slug":"common-thread","description":"A place to make things and meet your neighbors. Open studio evenings, shared tools, and room for your next idea.","tags":["craft","community"],"member_count":12,"follower_count":34,"upcoming_event_count":4,"appearance":{"palette":"anthem","block":"ohioStar","rotation":90,"icon":"scissors"},"address":"12 Example Street","latitude":40.04,"longitude":-76.3,"website":"https://commonthread.example.org","links":[{"url":"https://makers.example.org/common-thread","label":"Our makers’ directory"}],"did":"did:web:commonthread.example.org","visibility":"public","public_member_list":"everyone","public_governance_record":"everyone","timezone":"America/New_York","accept_event_suggestions":false,"follower_permissions":{"events":true,"proposals":true,"charters":false,"members":true}}"#
         let second = ##"{"id":"demo-patch-2","name":"The Listening Room","slug":"listening-room","description":"Independent music in good company.","tags":["music","venue"],"visibility":"public","public_member_list":"nobody","public_governance_record":"everyone","member_count":8,"follower_count":15,"appearance":{"block":{"grid":3,"colors":{"0,1":[1],"0,2":[2],"1,0":[1],"1,2":[1],"2,0":[2],"2,1":[1]}},"rotation":0,"bundle":["#2E7D5B","#204B4B","#D9D6AF","#D89E13"]},"timezone":"America/New_York","accept_event_suggestions":true,"follower_permissions":{"events":true,"proposals":false,"charters":false,"members":true}}"##
         let extras = extraNames.enumerated().map { index, name in
@@ -3848,7 +4130,8 @@ enum PreviewData {
         // `archive` is a curated term nothing wears yet.
         case "auth/me":
             guard signedIn else { throw APIError.unauthenticated }
-            json = account
+            accountReads += 1
+            json = accountAnswer
         case "auth/recovery-codes":
             guard signedIn else { throw APIError.unauthenticated }
             json = "{\"total\":\(batch.count),\"remaining\":\(unusedCodes)}"

@@ -97,6 +97,9 @@ enum ProposalDeciding {
         // (ADR 051); the server says `can_decide` on one anyway and then
         // refuses the decision.
         guard !proposal.isElection else { return [] }
+        // A sense check decides nothing, so there is nothing to decide,
+        // open a vote on, or make official: the server refuses all three.
+        guard !proposal.isSenseCheck else { return [] }
         let state = VoteRules.effectiveState(proposal)
         if mayDecide(proposal) {
             var acts: [Act] = [.approve, .decline]
