@@ -218,7 +218,7 @@ final class GovernanceFlowTests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.tap()
         let report = app.buttons["proposalReport"]
-        XCTAssertTrue(scroll(app, to: report))
+        XCTAssertTrue(scroll(app, to: report, above: app.descendants(matching: .any)["voteBar"]), "it scrolls clear of the vote bar")
         report.tap()
         sendReport(app, heading: "Report this proposal")
     }
@@ -285,10 +285,12 @@ final class GovernanceFlowTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "proposalRow", title)).firstMatch
     }
 
-    private func scroll(_ app: XCUIApplication, to element: XCUIElement, up: Bool = false, swipes: Int = 8) -> Bool {
+    private func scroll(_ app: XCUIApplication, to element: XCUIElement, above bar: XCUIElement? = nil, up: Bool = false, swipes: Int = 8) -> Bool {
         // Clear of the foot of the screen, too: a List reports a row as
         // hittable while it is half under the home indicator.
-        let clear = { element.exists && element.isHittable && element.frame.maxY < app.frame.maxY - 40 }
+        // Clear of `bar` as well, where one is pinned over the list's foot.
+        let foot = { bar.flatMap { $0.exists ? $0.frame.minY : nil } ?? app.frame.maxY - 40 }
+        let clear = { element.exists && element.isHittable && element.frame.maxY < foot() }
         for _ in 0..<swipes {
             if clear() { return true }
             if up { app.swipeDown() } else { app.swipeUp() }
