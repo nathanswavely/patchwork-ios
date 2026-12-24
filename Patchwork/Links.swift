@@ -21,6 +21,8 @@ enum LinkTarget: Equatable {
     case info(InfoPage)
     /// An account invite link, carried whole: the invite sheet reads its token.
     case invite(link: String)
+    /// A patch's invite link, by its token.
+    case join(token: String)
     case patch(slug: String)
     case screen(NotificationLink.Destination)
     /// A path the app has not built, opened on the website inside the app.
@@ -30,6 +32,7 @@ enum LinkTarget: Equatable {
         let path = url.path(percentEncoded: true)
         let parts = path.split(separator: "/").map(String.init)
         if parts.count == 2, parts[0] == "invite" { return .invite(link: url.absoluteString) }
+        if parts.count == 2, parts[0] == "join" { return .join(token: parts[1].removingPercentEncoding ?? parts[1]) }
         switch parts {
         case [], ["patches"], ["map"]: return .quilt(my: false)
         case ["my"], ["map", "my"]: return .quilt(my: true)
@@ -62,6 +65,7 @@ enum LinkedSheet: Identifiable {
     case screen(NotificationLink.Destination)
     case info(InfoPage)
     case invite(link: String)
+    case join(token: String)
     case notifications
     case website(URL)
     var id: String {
@@ -69,6 +73,7 @@ enum LinkedSheet: Identifiable {
         case .screen(let destination): return "screen-\(destination)"
         case .info(let page): return "info-\(page)"
         case .invite(let link): return "invite-\(link)"
+        case .join(let token): return "join-\(token)"
         case .notifications: return "notifications"
         case .website(let url): return "website-\(url)"
         }
@@ -82,6 +87,7 @@ struct LinkedSheetView: View {
         case .screen(let destination): LinkedScreen(destination: destination)
         case .info(let page): NavigationStack { page.view.modifier(SheetDone()) }
         case .invite(let link): InviteSheet(link: link)
+        case .join(let token): PatchInviteSheet(token: token)
         case .notifications: NotificationsSheet()
         case .website(let url): InAppSafari(url: url).ignoresSafeArea()
         }

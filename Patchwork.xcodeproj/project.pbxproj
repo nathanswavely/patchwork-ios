@@ -113,6 +113,7 @@
 		BF94C1EFE2CF761AAFD503A1 /* BlockingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A475E503F116A8D59C93D2AA /* BlockingTests.swift */; };
 		BFC63B0FDED62D38D285ECE7 /* QuiltAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F835B323C364F03960F9F85D /* QuiltAppearanceTests.swift */; };
 		C107B0A5E1D24F6C9A3E7704 /* QuiltClothTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C107B0A5E1D24F6C9A3E7703 /* QuiltClothTests.swift */; };
+		E2D0B0A5E1D24F6C9A3E7702 /* PatchPeopleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2D0B0A5E1D24F6C9A3E7701 /* PatchPeopleTests.swift */; };
 		E1D0B0A5E1D24F6C9A3E7702 /* EventMarksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D0B0A5E1D24F6C9A3E7701 /* EventMarksTests.swift */; };
 		C1E32F3F90210261EAAE3915 /* PatchSettingsFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6160A019BB9243EBE3DFF875 /* PatchSettingsFlowTests.swift */; };
 		C72A158340129CDA88ED244F /* Blocking.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52BAC29481AB7835F04801FD /* Blocking.swift */; };
@@ -142,6 +143,9 @@
 		F22887B76A0A581F1DBBE60B /* PreviewData.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC491BDA8B532F53F22BCE42 /* PreviewData.swift */; };
 		F29C25AADC39146B0395F955 /* QuiltCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4510113B947EAF0DB94F046F /* QuiltCanvas.swift */; };
 		C107B0A5E1D24F6C9A3E7702 /* QuiltCloth.swift in Sources */ = {isa = PBXBuildFile; fileRef = C107B0A5E1D24F6C9A3E7701 /* QuiltCloth.swift */; };
+		E2C0B0A5E1D24F6C9A3E7702 /* PatchInvites.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2C0B0A5E1D24F6C9A3E7701 /* PatchInvites.swift */; };
+		E2B0B0A5E1D24F6C9A3E7702 /* YouInPatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B0B0A5E1D24F6C9A3E7701 /* YouInPatch.swift */; };
+		E2A0B0A5E1D24F6C9A3E7702 /* PatchLocations.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A0B0A5E1D24F6C9A3E7701 /* PatchLocations.swift */; };
 		E1C0B0A5E1D24F6C9A3E7702 /* EventHosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1C0B0A5E1D24F6C9A3E7701 /* EventHosts.swift */; };
 		E1B0B0A5E1D24F6C9A3E7702 /* EventMarks.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B0B0A5E1D24F6C9A3E7701 /* EventMarks.swift */; };
 		E1A0B0A5E1D24F6C9A3E7702 /* EventRepeat.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A0B0A5E1D24F6C9A3E7701 /* EventRepeat.swift */; };
@@ -212,6 +216,9 @@
 		44033C62C60DE5758C6859B4 /* PatchAdmin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchAdmin.swift; sourceTree = "<group>"; };
 		4510113B947EAF0DB94F046F /* QuiltCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltCanvas.swift; sourceTree = "<group>"; };
 		C107B0A5E1D24F6C9A3E7701 /* QuiltCloth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltCloth.swift; sourceTree = "<group>"; };
+		E2C0B0A5E1D24F6C9A3E7701 /* PatchInvites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchInvites.swift; sourceTree = "<group>"; };
+		E2B0B0A5E1D24F6C9A3E7701 /* YouInPatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YouInPatch.swift; sourceTree = "<group>"; };
+		E2A0B0A5E1D24F6C9A3E7701 /* PatchLocations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchLocations.swift; sourceTree = "<group>"; };
 		E1C0B0A5E1D24F6C9A3E7701 /* EventHosts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventHosts.swift; sourceTree = "<group>"; };
 		E1B0B0A5E1D24F6C9A3E7701 /* EventMarks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventMarks.swift; sourceTree = "<group>"; };
 		E1A0B0A5E1D24F6C9A3E7701 /* EventRepeat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventRepeat.swift; sourceTree = "<group>"; };
@@ -319,6 +326,7 @@
 		F7FC1A9FCF47E9E09B071ED4 /* Typography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typography.swift; sourceTree = "<group>"; };
 		F835B323C364F03960F9F85D /* QuiltAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltAppearanceTests.swift; sourceTree = "<group>"; };
 		C107B0A5E1D24F6C9A3E7703 /* QuiltClothTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltClothTests.swift; sourceTree = "<group>"; };
+		E2D0B0A5E1D24F6C9A3E7701 /* PatchPeopleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchPeopleTests.swift; sourceTree = "<group>"; };
 		E1D0B0A5E1D24F6C9A3E7701 /* EventMarksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventMarksTests.swift; sourceTree = "<group>"; };
 		FAF85E7C3A60098C6DF2DEE4 /* RulesChange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesChange.swift; sourceTree = "<group>"; };
 		FFBC79F3B5368C892C80F80C /* AccountInvites.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountInvites.swift; sourceTree = "<group>"; };
@@ -419,6 +427,9 @@
 				5D86AEE1D626D1AB55DDD14F /* QuiltBrowser.swift */,
 				4510113B947EAF0DB94F046F /* QuiltCanvas.swift */,
 				C107B0A5E1D24F6C9A3E7701 /* QuiltCloth.swift */,
+				E2C0B0A5E1D24F6C9A3E7701 /* PatchInvites.swift */,
+				E2B0B0A5E1D24F6C9A3E7701 /* YouInPatch.swift */,
+				E2A0B0A5E1D24F6C9A3E7701 /* PatchLocations.swift */,
 				E1C0B0A5E1D24F6C9A3E7701 /* EventHosts.swift */,
 				E1B0B0A5E1D24F6C9A3E7701 /* EventMarks.swift */,
 				E1A0B0A5E1D24F6C9A3E7701 /* EventRepeat.swift */,
@@ -491,6 +502,7 @@
 				57BBED3160F36AF651399B64 /* ProposalPostingTests.swift */,
 				F835B323C364F03960F9F85D /* QuiltAppearanceTests.swift */,
 				C107B0A5E1D24F6C9A3E7703 /* QuiltClothTests.swift */,
+				E2D0B0A5E1D24F6C9A3E7701 /* PatchPeopleTests.swift */,
 				E1D0B0A5E1D24F6C9A3E7701 /* EventMarksTests.swift */,
 				D7F732AE521653E03A1A3514 /* QuiltInfoTests.swift */,
 				BF0DE3B99E14E4E3C8F50A46 /* QuiltKeepTests.swift */,
@@ -712,6 +724,9 @@
 				7CE788DB1C79AE2BD5D6C9E9 /* QuiltBrowser.swift in Sources */,
 				F29C25AADC39146B0395F955 /* QuiltCanvas.swift in Sources */,
 				C107B0A5E1D24F6C9A3E7702 /* QuiltCloth.swift in Sources */,
+				E2C0B0A5E1D24F6C9A3E7702 /* PatchInvites.swift in Sources */,
+				E2B0B0A5E1D24F6C9A3E7702 /* YouInPatch.swift in Sources */,
+				E2A0B0A5E1D24F6C9A3E7702 /* PatchLocations.swift in Sources */,
 				E1C0B0A5E1D24F6C9A3E7702 /* EventHosts.swift in Sources */,
 				E1B0B0A5E1D24F6C9A3E7702 /* EventMarks.swift in Sources */,
 				E1A0B0A5E1D24F6C9A3E7702 /* EventRepeat.swift in Sources */,
@@ -772,6 +787,7 @@
 				E184457FE196CE187B2F54C4 /* ProposalPostingTests.swift in Sources */,
 				BFC63B0FDED62D38D285ECE7 /* QuiltAppearanceTests.swift in Sources */,
 				C107B0A5E1D24F6C9A3E7704 /* QuiltClothTests.swift in Sources */,
+				E2D0B0A5E1D24F6C9A3E7702 /* PatchPeopleTests.swift in Sources */,
 				E1D0B0A5E1D24F6C9A3E7702 /* EventMarksTests.swift in Sources */,
 				5F4C31A2ABF0F64850F4BE91 /* QuiltInfoTests.swift in Sources */,
 				62A7B47D2952D5D6922881FD /* QuiltKeepTests.swift in Sources */,

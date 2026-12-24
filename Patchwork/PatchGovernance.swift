@@ -243,6 +243,9 @@ struct PatchGovernanceHome: View {
                 Text(seatSummary(seats)).fixedSize(horizontal: false, vertical: true)
                 ForEach(seats) { seat in
                     let chair = VStack(alignment: .leading, spacing: 3) {
+                        if let title = seat.title, !title.isEmpty {
+                            Text(title).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                        }
                         Text(seat.holder).foregroundStyle(seat.isVacant ? Color.pwTextMuted : Color.pwText)
                         Text(seat.fate).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                             .fixedSize(horizontal: false, vertical: true)

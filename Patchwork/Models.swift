@@ -183,6 +183,11 @@ struct Patch: Decodable, Identifiable, Hashable {
     /// since the profile draws no patch image.
     var aiUse: String? = nil
     var imageAi: String? = nil
+    /// Every place the patch is, in its admins' order; absent on an older
+    /// quilt, where `places` reads the one on the patch (`PatchLocations`).
+    var locations: [PatchLocation]? = nil
+    /// Self-declared, a badge on its page and nothing more.
+    var nonprofit: Bool? = nil
     /// Sizing activity in member-equivalents, for the quilt and the map alike.
     var activity: Int { (memberCount ?? 0) + (sizingEventCount ?? eventCount ?? 0) + (followerCount ?? 0) / 3 }
     var communityListing: Bool { isUnclaimed == true || status == "unclaimed" }
@@ -268,6 +273,14 @@ struct Affinity: Decodable, Hashable {
 /// facts the head has to wear (web ADR 037, ADR 042).
 struct PatchResponse: Decodable {
     let node: Patch
+    /// Sent beside the node rather than on it.
+    var locations: [PatchLocation]? = nil
+    /// The node with its locations on it, which is what every page keeps.
+    var patch: Patch {
+        var copy = node
+        copy.locations = locations ?? node.locations
+        return copy
+    }
     let isUnclaimed: Bool?
     let liningStatus: String?
     /// The reader's own relation to this patch. A quilt is free to put these
@@ -571,6 +584,19 @@ struct PatchMember: Decodable, Identifiable, Hashable {
     /// removal vote a ban an admin placed while it runs belongs to.
     var bannedUntil: String? = nil
     var interimProposalId: String? = nil
+    /// Set when `displayName` is a name they go by in this patch alone (web
+    /// ADR 2026-12-08), and the label its admins gave them, which is a word
+    /// and never a power (web issue 551).
+    var patchName: String? = nil
+    var title: String? = nil
+    var titleDeclined: Bool? = nil
+    /// "@handle · Treasurer", under the name where there is either.
+    var aside: String? {
+        var parts: [String] = []
+        if patchName?.isEmpty == false, let username, !username.isEmpty { parts.append("@\(username)") }
+        if let title, !title.isEmpty { parts.append(title) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
     /// The name as the API gives it: whichever of the two the person filled in.
     var name: String {
         let display = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -708,6 +734,8 @@ struct GovernanceAdmin: Decodable, Identifiable, Hashable {
 /// not shown is *held*, not vacant: three states, never two.
 struct GovernanceSeat: Decodable, Identifiable, Hashable {
     let id: String
+    /// The chair's own label, which outlives whoever sits in it.
+    var title: String? = nil
     let username: String?
     let displayName: String?
     let termEndsAt: String?

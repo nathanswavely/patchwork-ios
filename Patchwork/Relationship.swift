@@ -91,6 +91,11 @@ struct Membership: Decodable, Identifiable, Hashable {
     var requested: Bool? = nil
     /// When they asked, set only while `requested`.
     var requestedAt: String? = nil
+    /// The name the reader goes by there, the label its admins gave them,
+    /// and whether they handed one back (`YouInPatch.swift`).
+    var patchName: String? = nil
+    var title: String? = nil
+    var titleDeclined: Bool? = nil
 
     var slug: String { nodeSlug ?? "" }
     var name: String { (nodeName?.isEmpty == false) ? nodeName! : slug }

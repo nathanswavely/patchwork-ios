@@ -107,7 +107,7 @@ struct RemotePatchView: View {
         defer { loading = false }
         do {
             let response: PatchResponse = try await api.get("nodes/\(slug)")
-            patch = response.node
+            patch = response.patch
         } catch {
             if !Task.isCancelled {
                 self.error = "Couldn’t reach this patch. Its quilt may be unreachable, or may not allow browsing from other quilts."

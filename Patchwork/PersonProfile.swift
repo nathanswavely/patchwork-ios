@@ -281,8 +281,11 @@ struct PersonProfile: View {
             ForEach(rows) { membership in
                 Button { open(membership.nodeSlug) } label: {
                     HStack(spacing: 8) {
-                        Text(membership.title).font(Font.pw.body).foregroundStyle(Color.pwText)
-                            .multilineTextAlignment(.leading)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(membership.title).font(Font.pw.body).foregroundStyle(Color.pwText)
+                            if !membership.label.isEmpty { Text(membership.label).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted) }
+                        }
+                        .multilineTextAlignment(.leading)
                         Spacer(minLength: 8)
                         Text(membership.role)
                             .chipFace()
@@ -294,7 +297,7 @@ struct PersonProfile: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(membership.nodeSlug.isEmpty)
-                .accessibilityLabel("\(membership.title), \(membership.role)")
+                .accessibilityLabel([membership.title, membership.role, membership.label].filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityHint("Opens this patch’s profile")
                 .accessibilityIdentifier("personPatch-\(membership.nodeSlug)")
             }

@@ -318,7 +318,8 @@ extension PatchMember {
     func withRole(_ role: String) -> PatchMember {
         PatchMember(id: id, userId: userId, username: username, displayName: displayName, avatarUrl: avatarUrl,
                     role: role, status: status, joinedAt: joinedAt, joinMessage: joinMessage,
-                    bannedUntil: bannedUntil, interimProposalId: interimProposalId)
+                    bannedUntil: bannedUntil, interimProposalId: interimProposalId,
+                    patchName: patchName, title: title, titleDeclined: titleDeclined)
     }
 }
 
@@ -355,13 +356,14 @@ struct PatchEditBody: Encodable, Equatable {
     var aiUse: String?
     var imageAi: String?
     var aiWork: Bool?
+    var nonprofit: Bool?
 
     var isEmpty: Bool { self == PatchEditBody() }
 
     private enum CodingKeys: String, CodingKey {
         case name, description, address, website, latitude, longitude, tags, suggestTags, appearance
         case visibility, acceptEventSuggestions, timezone, timezoneEvents, imageUrl, imageAlt, links
-        case aiUse, imageAi, aiWork
+        case aiUse, imageAi, aiWork, nonprofit
     }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -391,6 +393,7 @@ struct PatchEditBody: Encodable, Equatable {
         try c.encodeIfPresent(aiUse, forKey: .aiUse)
         try c.encodeIfPresent(imageAi, forKey: .imageAi)
         try c.encodeIfPresent(aiWork, forKey: .aiWork)
+        try c.encodeIfPresent(nonprofit, forKey: .nonprofit)
     }
 }
 
@@ -458,6 +461,7 @@ extension PatchDraft {
         links = patch.links ?? []
         imageAI = AIUse(stored: patch.imageAi)
         aiWork = patch.aiWork
+        locations = patch.locations
     }
 
     /// The fields that differ from the patch as it was loaded — nothing more.
@@ -466,9 +470,11 @@ extension PatchDraft {
         var body = PatchEditBody()
         if trimmed(name) != trimmed(original.name) { body.name = trimmed(name) }
         if trimmed(description) != trimmed(original.description) { body.description = trimmed(description) }
-        if trimmed(address) != trimmed(original.address) { body.address = trimmed(address) }
+        // Where the list is kept, it carries the address and the marker, and
+        // is saved by a request of its own (`locationChange`).
+        if locations == nil, trimmed(address) != trimmed(original.address) { body.address = trimmed(address) }
         if trimmed(website) != trimmed(original.website) { body.website = trimmed(website) }
-        if point != original.point { body.point = .some(point) }
+        if locations == nil, point != original.point { body.point = .some(point) }
         // The web sends the whole set with any suggestion, and the server's
         // replace is scoped to approved tags, so a word waiting for review
         // is never deleted by it.
@@ -494,7 +500,15 @@ extension PatchDraft {
         // The declaration's change is audited on its own line by the server
         // (`node.ai_work_set`), so it is sent only when it moved.
         if aiWork != original.aiWork { body.aiWork = aiWork }
+        if nonprofit != original.nonprofit { body.nonprofit = nonprofit }
         return body
+    }
+
+    /// The list to send, where the form changed it.
+    func locationChange(from original: PatchDraft) -> [PatchLocation]? {
+        guard let locations, let before = original.locations,
+              LocationsBody(locations) != LocationsBody(before) else { return nil }
+        return locations
     }
 
     /// The edit form's own checks, before anything is sent, in the words the

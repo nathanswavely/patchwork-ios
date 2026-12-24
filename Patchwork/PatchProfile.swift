@@ -48,7 +48,7 @@ struct PatchSheet: View {
     /// How much of the first glimpse shows under the head at rest: enough for
     /// its rule, its title and a line of it, cut off. The cut is the invitation.
     private let peek: CGFloat = 96
-    private var patch: Patch { envelope?.node ?? initial }
+    private var patch: Patch { envelope?.patch ?? initial }
     private var api: PatchworkAPI { session.api }
     /// The envelope's word, with the tree row's as the first frame's answer.
     private var isUnclaimed: Bool { envelope?.isUnclaimed ?? patch.communityListing }
@@ -58,7 +58,7 @@ struct PatchSheet: View {
     private var atprotoHandle: String? { AtprotoHandle.from(patch.did) }
     private var patchLinks: [PatchLink] { patch.links ?? [] }
     private var hasAbout: Bool {
-        !(patch.website ?? "").isEmpty || !patchLinks.isEmpty || !(patch.address ?? "").isEmpty || atprotoHandle != nil
+        !(patch.website ?? "").isEmpty || !patchLinks.isEmpty || patch.places.contains { !($0.address ?? "").isEmpty || !($0.label ?? "").isEmpty } || atprotoHandle != nil
     }
     /// A withheld roster collapses the glimpse rather than showing an empty
     /// one (web ADR 095): the door it would be is the members screen, and
@@ -309,6 +309,12 @@ struct PatchSheet: View {
     /// is a fact about the patch; the one door among them is claiming a
     /// listing nobody runs, which follows the fact it answers.
     @ViewBuilder private var notices: some View {
+        if patch.nonprofit == true {
+            Text("Nonprofit").chipFace()
+                .accessibilityHint(isUnclaimed ? "Whoever added this listing says it is a nonprofit organization."
+                                               : "This patch’s admins say it is a nonprofit organization.")
+                .accessibilityIdentifier("nonprofit")
+        }
         if patch.aiWork == true { AIWorkChip() }
         if let moved {
             VStack(alignment: .leading, spacing: 6) {
@@ -415,10 +421,7 @@ struct PatchSheet: View {
                     Link(destination: url) { Label(linkLabel(link), systemImage: "arrow.up.forward") }.exitLink()
                 }
             }
-            if let address = patch.address, !address.isEmpty {
-                Label(address, systemImage: "mappin.and.ellipse").fixedSize(horizontal: false, vertical: true)
-                if let url = mapsURL { Link("Get directions", destination: url).exitLink() }
-            }
+            PatchPlacesList(places: patch.places)
             if let handle = atprotoHandle {
                 // Past tense on purpose (web ADR 062): the binding was checked
                 // once, when the claim was verified, and nothing re-checks it.
@@ -477,12 +480,12 @@ struct PatchSheet: View {
                     ForEach(roster.members.prefix(4)) { member in
                         if let handle = People.door(member.username) {
                             NavigationLink { PersonProfile(quilt: session.quilt, username: handle, close: close) } label: {
-                                PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role)
+                                PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role, detail: member.aside)
                                     .foregroundStyle(Color.pwText)
                             }
                             .accessibilityIdentifier("memberChip")
                         } else {
-                            PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role)
+                            PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role, detail: member.aside)
                                 .accessibilityIdentifier("memberChip")
                         }
                     }
@@ -590,11 +593,6 @@ struct PatchSheet: View {
         let other = url.absoluteString == link.url ? link.label : link.url
         let trimmed = other.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? (url.host() ?? link.url) : trimmed
-    }
-    private var mapsURL: URL? {
-        var parts = URLComponents(string: "https://maps.apple.com/")!
-        parts.queryItems = [URLQueryItem(name: "daddr", value: patch.address)]
-        return parts.url
     }
     private func load() async {
         error = nil

@@ -333,6 +333,7 @@ struct InviteMembersView: View {
                         Text(PatchAdmin.inviteHelp).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
                     }
                     if let outcome { Section { AdminOutcomeLine(outcome: outcome, id: "inviteOutcome") } }
+                    PatchInviteSections(slug: slug, patchName: session.memberships.first { $0.slug == slug }?.name ?? "this patch")
                     if !invited.isEmpty {
                         Section {
                             ForEach(invited) { row($0) }

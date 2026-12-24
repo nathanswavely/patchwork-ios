@@ -607,7 +607,7 @@ struct LaunchLens: Equatable {
     /// fetched first, so a private patch the reader is in still opens.
     func open(slug: String) async {
         if let patch = patches.first(where: { $0.slug == slug }) ?? wholeQuilt.first(where: { $0.slug == slug }) { docked = patch; return }
-        if let response: PatchResponse = try? await api.get("nodes/\(slug)") { docked = response.node }
+        if let response: PatchResponse = try? await api.get("nodes/\(slug)") { docked = response.patch }
     }
 
     /// A patch asked for again from inside its own docked profile — a person

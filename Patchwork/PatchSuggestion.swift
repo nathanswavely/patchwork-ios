@@ -28,6 +28,7 @@ struct SuggestionDraft: Equatable {
     /// they typed (web ADR 2026-10-20). Never the declaration — whether a
     /// patch's work relies on AI is its runners' to say, once they claim it.
     var aiUse: AIUse?
+    var nonprofit = false
 
     func problem(ai: AIDisclosure = .off) -> String? {
         if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Name is required" }
@@ -51,7 +52,7 @@ struct SuggestionDraft: Equatable {
                               description: description.trimmingCharacters(in: .whitespacesAndNewlines),
                               website: Self.filled(website), links: rows.isEmpty ? nil : rows,
                               address: Self.filled(address), feedUrl: Self.filled(feedURL),
-                              tags: tags.isEmpty ? nil : tags, aiUse: ai.sent(aiUse))
+                              tags: tags.isEmpty ? nil : tags, aiUse: ai.sent(aiUse), nonprofit: nonprofit ? true : nil)
     }
 }
 
@@ -68,6 +69,7 @@ struct SubmissionBody: Encodable, Equatable {
     let feedUrl: String?
     let tags: [String]?
     let aiUse: String?
+    var nonprofit: Bool? = nil
 }
 
 /// The 201: published at once, with the listing; or waiting for review.
@@ -211,6 +213,11 @@ struct SuggestPatchForm: View {
         field("Tags", optional: true) {
             TagPicker(picked: $draft.tags, suggested: .constant([]), vocabulary: session.tagTerms, allowSuggesting: false)
         }
+        Toggle(isOn: $draft.nonprofit) {
+            Text("This is a nonprofit organization").font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
+        }
+        .tint(Color.pwAccent)
+        .accessibilityIdentifier("suggestNonprofit")
         if ai.asks {
             field(AIUseQuestion.title, required: ai == .required) {
                 AIUseQuestion(mode: ai, answer: $draft.aiUse)

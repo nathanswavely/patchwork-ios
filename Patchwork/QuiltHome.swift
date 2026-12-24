@@ -169,6 +169,7 @@ struct QuiltHome: View {
         case .notifications: if signedIn { linked = .notifications }
         case .info(let page): linked = .info(page)
         case .invite(let link): linked = .invite(link: link)
+        case .join(let token): linked = .join(token: token)
         case .patch(let slug):
             pane = .quilt
             await session.open(slug: slug)
@@ -250,6 +251,8 @@ struct DiscoveryToolbar: ViewModifier {
     @State private var adding = false
     /// Pasting an account invite link (web `/invite/:token`).
     @State private var inviting = false
+    /// Pasting a patch's invite link (web `/join/:token`), once signed in.
+    @State private var joining = false
     /// How the reader left Settings, acted on once the sheet has gone.
     @State private var settingsExit: SettingsExit?
     @FocusState private var focused: Bool
@@ -314,6 +317,8 @@ struct DiscoveryToolbar: ViewModifier {
                                 // account's act, so it lives with the account.
                                 Button { adding = true } label: { Label("Add a patch", systemImage: "plus.square") }
                                     .accessibilityIdentifier("accountAddPatch")
+                                Button { joining = true } label: { Label("Join with a link", systemImage: "envelope.open") }
+                                    .accessibilityIdentifier("accountJoinLink")
                                 Button { Task { await session.signOut() } } label: {
                                     Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
                                 }
@@ -360,7 +365,8 @@ struct DiscoveryToolbar: ViewModifier {
             }
             .sheet(isPresented: $notifications, onDismiss: { session.sheetDismissed() }) { NotificationsSheet() }
             .sheet(isPresented: $adding, onDismiss: { session.sheetDismissed() }) { NewPatchSheet() }
-            .sheet(isPresented: $inviting) { InviteSheet() }
+            .sheet(isPresented: $inviting, onDismiss: { session.sheetDismissed() }) { InviteSheet() }
+            .sheet(isPresented: $joining, onDismiss: { session.sheetDismissed() }) { PatchInviteSheet() }
             .sheet(isPresented: $settings, onDismiss: leaveSettings) {
                 SettingsSheet { exit in settingsExit = exit; settings = false }
             }

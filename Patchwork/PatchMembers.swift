@@ -45,6 +45,8 @@ struct PatchMemberList: View {
     @State private var proposing: PatchMember?
     /// A role change waiting on its confirmation.
     @State private var changing: PendingRole?
+    /// A member whose title is being written.
+    @State private var titling: PatchMember?
     /// The patch's rules, which say whether a promotion made here would be
     /// honoured. Read only for the patch's admin.
     @State private var overview: GovernanceOverview?
@@ -65,7 +67,7 @@ struct PatchMemberList: View {
                     ForEach(roster.members) { member in
                         memberRow(member)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) { removalActs(member); roleActs(member) }
-                            .contextMenu { roleActs(member); removalActs(member) }
+                            .contextMenu { labelActs(member); roleActs(member); removalActs(member) }
                     }
                 } header: {
                     VStack(alignment: .leading, spacing: 3) {
@@ -150,6 +152,11 @@ struct PatchMemberList: View {
                 // form has already announced.
             }
         }
+        .sheet(item: $titling) { member in
+            MemberTitleSheet(member: member) { title in
+                Task { await relabel(member, done: title.isEmpty ? "Title removed" : "Title saved") { try await session.api.setMemberTitle(slug: slug, userId: $0, title) } }
+            }
+        }
         .confirmationDialog("Are you sure?",
                             isPresented: Binding(get: { changing != nil }, set: { if !$0 { changing = nil } }),
                             titleVisibility: .visible, presenting: changing) { asked in
@@ -171,11 +178,11 @@ struct PatchMemberList: View {
         // stays a name.
         if let handle = People.door(member.username) {
             NavigationLink { PersonProfile(quilt: quilt, username: handle, close: close) } label: {
-                PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role)
+                PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role, detail: member.aside)
             }
             .accessibilityIdentifier("memberRow")
         } else {
-            PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role)
+            PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role, detail: member.aside)
                 .accessibilityIdentifier("memberRow")
         }
     }
@@ -206,6 +213,35 @@ struct PatchMemberList: View {
                         .accessibilityIdentifier("memberRemove-\(handle)")
                 }
             }
+        }
+    }
+
+    /// A title, which is a word and never a power, and clearing a name
+    /// somebody chose. Offered only where the quilt sent the fields.
+    @ViewBuilder private func labelActs(_ member: PatchMember) -> some View {
+        if runs, member.title != nil, member.titleDeclined != true {
+            Button { titling = member } label: {
+                Label((member.title ?? "").isEmpty ? "Add a title" : "Change title", systemImage: "tag")
+            }
+            .accessibilityIdentifier("memberTitle-\(member.username ?? member.id)")
+        }
+        if runs, member.patchName?.isEmpty == false, member.userId != session.me?.id {
+            Button {
+                Task { await relabel(member, done: "Name reset. They’ve been told.") { try await session.api.clearMemberName(slug: slug, userId: $0) } }
+            } label: { Label("Reset name here", systemImage: "person.text.rectangle") }
+        }
+    }
+    private func relabel(_ member: PatchMember, done: String, _ work: (String) async throws -> Void) async {
+        guard let userId = member.userId else { return }
+        outcome = nil
+        do {
+            try await work(userId)
+            outcome = AdminOutcome(text: done)
+            UIAccessibility.post(notification: .announcement, argument: done)
+            await load()
+        } catch {
+            if case APIError.unauthenticated = error { session.signedOut() }
+            outcome = AdminOutcome(text: ProposalDetailView.sentence(error, fallback: "Failed to save"), refused: true)
         }
     }
 

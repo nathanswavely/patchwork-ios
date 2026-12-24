@@ -895,6 +895,7 @@ enum PreviewData {
                 "\"status\":\"\(row.status)\",\"visible\":\(!hiddenMemberships.contains(patch.slug)),\"joined_at\":\"2026-09-01T10:00:00Z\"," +
                 "\"node_name\":\"\(patch.name)\",\"node_slug\":\"\(patch.slug)\",\"node_description\":\"\(patch.blurb)\"," +
                 "\"node_visibility\":\"\(patch.visibility)\",\"membership_policy\":\"\(patch.policy)\",\"node_status\":\"active\"," +
+                "\"patch_name\":\"\(namesHere[patch.slug]?[me] ?? "")\",\"title\":\"\(labels[patch.slug]?[me] ?? "")\",\"title_declined\":\(declined.contains(patch.slug))," +
                 "\"contact_items_shared\":\(sharesCount(patch.slug))}"
         }
         return "{\"items\":[\(rows.joined(separator: ","))]}"
@@ -1416,7 +1417,7 @@ enum PreviewData {
         let allowed = ["name", "description", "latitude", "longitude", "address", "timezone", "website", "links", "visibility",
                        "appearance", "accept_event_suggestions", "notice_posting", "notice_replies_default",
                        "public_member_list", "public_governance_record", "image_url", "image_alt", "tags",
-                       "ai_use", "image_ai", "ai_work"]
+                       "ai_use", "image_ai", "ai_work", "nonprofit"]
         let written = allowed.filter { fields[$0] != nil }
         guard !written.isEmpty || fields["suggest_tags"] != nil else { throw APIError.message("no valid fields to update", status: 400) }
         for key in written {
@@ -3320,6 +3321,14 @@ enum PreviewData {
         hiddenMemberships = []
         preferenceRows = [:]
         clubRoster = freshClubRoster
+        placeEdits = [:]
+        lastLocations = []
+        inviteLinkDays = nil
+        inviteEmails = []
+        levels = [:]
+        labels = [adminSlug: ["u-lena": "Projectionist"]]
+        namesHere = [:]
+        declined = []
     }
 
     private static func sharesCount(_ slug: String) -> Int {
@@ -3564,6 +3573,149 @@ enum PreviewData {
         return #"{"status":"ok"}"#
     }
 
+    // MARK: Where a patch is, its invitations, and yourself in it
+
+    /// `locations` beside the node (web ADR 2026-12-12). The Studio keeps
+    /// two; every other patch has whatever its own address says.
+    private static var placeEdits: [String: [[String: Any]]] = [:]
+    private static func placesJSON(_ slug: String, _ node: String) -> String {
+        if let edited = placeEdits[slug] { return ",\"locations\":\(listJSON(edited))" }
+        let row = (try? JSONSerialization.jsonObject(with: Data(node.utf8))) as? [String: Any] ?? [:]
+        let address = (row["address"] as? String) ?? ""
+        var list: [[String: Any]] = []
+        if !address.isEmpty || row["latitude"] is Double {
+            list.append(["id": "", "label": slug == "common-thread" ? "The studio" : "", "address": address,
+                         "latitude": row["latitude"] ?? NSNull(), "longitude": row["longitude"] ?? NSNull()])
+        }
+        if slug == "common-thread" {
+            list.append(["id": "place-kiln", "label": "Kiln shed", "address": "40 Example Lane", "latitude": 40.047, "longitude": -76.312])
+        }
+        return ",\"locations\":\(listJSON(list))"
+    }
+    private static func listJSON(_ list: [[String: Any]]) -> String {
+        (try? JSONSerialization.data(withJSONObject: list)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
+    /// The last `PUT nodes/{slug}/locations` body.
+    static var lastLocations: [[String: Any]] = []
+
+    /// The Film Club's one reusable link and its emailed invitations.
+    private static var inviteLinkDays: Int?
+    private static var inviteEmails: [String] = []
+    private static func invitesJSON() -> String {
+        var link: Any = NSNull()
+        if let days = inviteLinkDays {
+            link = ["path": "/join/demo-join", "expires_at": stamp(minutesAgo: -days * 24 * 60), "use_count": 0] as [String: Any]
+        }
+        return serialize([
+            "link": link,
+            "emails": inviteEmails.map { ["id": "mail-\($0)", "email": $0, "sent_at": stamp(minutesAgo: 5),
+                                          "invited_by": ["username": "samplereader", "display_name": ""]] as [String: Any] },
+            "email_enabled": true,
+        ])
+    }
+
+    private static var levels: [String: String] = [:]
+    /// Labels and names by patch, then by person.
+    private static var labels: [String: [String: String]] = [adminSlug: ["u-lena": "Projectionist"]]
+    private static var namesHere: [String: [String: String]] = [:]
+    private static var declined: Set<String> = []
+
+    private static func placeRead(_ path: String) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.count == 2, parts[0] == "patch-invites" {
+            guard parts[1] == "demo-join" else { throw APIError.message("this invite link does not work", status: 404) }
+            return serialize(["invited_by": "Rowan Hale",
+                              "node": ["slug": "listening-room", "name": "The Listening Room", "member_count": 8, "public_member_list": "nobody", "moved_to": ""],
+                              "viewer_standing": inRoom("listening-room") ? "member" : ""])
+        }
+        guard parts.count == 3, parts[0] == "nodes" else { return nil }
+        switch parts[2] {
+        case "invites":
+            guard signedIn else { throw APIError.unauthenticated }
+            guard parts[1] == adminSlug, role(adminSlug) == "admin" else { throw APIError.message("not found", status: 404) }
+            return invitesJSON()
+        case "notification-level":
+            guard signedIn else { throw APIError.unauthenticated }
+            guard held[parts[1]]?.status == "active" else { throw APIError.message("not found", status: 404) }
+            return "{\"level\":\"\(levels[parts[1]] ?? "everything")\"}"
+        default: return nil
+        }
+    }
+
+    private static func placeWrite(_ method: String, _ path: String, fields: [String: Any]) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        if method == "POST", parts.count == 3, parts[0] == "patch-invites", parts[2] == "accept" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard parts[1] == "demo-join" else { throw APIError.message("this invite link does not work", status: 404) }
+            let already = inRoom("listening-room")
+            if !already {
+                if (fields["visible"] as? Bool) == false { hiddenMemberships.insert("listening-room") }
+                held["listening-room"] = (role: "member", status: "active")
+            }
+            return "{\"status\":\"active\",\"slug\":\"listening-room\",\"already_member\":\(already)}"
+        }
+        // The three things a person changes about themselves in one patch.
+        if method == "PATCH", parts.count == 4, parts[0] == "users", parts[2] == "memberships", fields["visible"] == nil {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard let patch = holdable.first(where: { $0.id == parts[3] }), inRoom(patch.slug) else { throw APIError.message("membership not found", status: 404) }
+            if let name = fields["patch_name"] as? String {
+                let kept = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !["admin", "member", "follower"].contains(kept.lowercased()) else { throw APIError.message("that name is a role here; pick another", status: 400) }
+                namesHere[patch.slug, default: [:]][me] = kept
+                return serialize(["patch_name": kept])
+            }
+            if fields["title"] != nil { labels[patch.slug]?[me] = nil; declined.insert(patch.slug) }
+            if fields["allow_title"] != nil { declined.remove(patch.slug) }
+            return "{}"
+        }
+        guard parts.count >= 3, parts[0] == "nodes" else { return nil }
+        let slug = parts[1]
+        func adminOnly() throws {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard role(slug) == "admin" else { throw APIError.message("not found", status: 404) }
+        }
+        switch (method, parts[2]) {
+        case ("PUT", "notification-level"):
+            guard signedIn else { throw APIError.unauthenticated }
+            levels[slug] = (fields["level"] as? String) ?? "everything"
+            return "{\"level\":\"\(levels[slug]!)\"}"
+        case ("PUT", "locations"):
+            try adminOnly()
+            guard let list = fields["locations"] as? [[String: Any]] else { throw APIError.message("locations must be a list", status: 400) }
+            guard list.count <= 10 else { throw APIError.message("a patch can keep at most 10 locations", status: 400) }
+            lastLocations = list
+            placeEdits[slug] = list.enumerated().map { index, row in
+                var row = row
+                if index == 0 { row["id"] = "" } else if (row["id"] as? String ?? "").isEmpty { row["id"] = "place-\(index)" }
+                return row
+            }
+            return serialize(["locations": placeEdits[slug]!])
+        case ("PUT", "invite-link"):
+            try adminOnly()
+            guard let days = fields["days"] as? Int, [1, 7, 30].contains(days) else { throw APIError.message("days must be 1, 7 or 30", status: 400) }
+            inviteLinkDays = days
+            return invitesJSON()
+        case ("DELETE", "invite-link"):
+            try adminOnly()
+            inviteLinkDays = nil
+            return invitesJSON()
+        case ("POST", "invite-emails"):
+            try adminOnly()
+            inviteEmails = ((fields["emails"] as? [String]) ?? []) + inviteEmails
+            return invitesJSON()
+        case ("DELETE", "invite-emails") where parts.count == 4:
+            try adminOnly()
+            inviteEmails.removeAll { "mail-\($0)" == parts[3] }
+            return invitesJSON()
+        case ("PATCH", "members") where parts.count == 4 && (fields["title"] != nil || fields["patch_name"] != nil):
+            try adminOnly()
+            if let title = fields["title"] as? String { labels[slug, default: [:]][parts[3]] = title }
+            if fields["patch_name"] != nil { namesHere[slug]?[parts[3]] = nil }
+            return "{}"
+        default: return nil
+        }
+    }
+
     // MARK: Patch admin
 
     /// The Film Club's membership, which a `--preview-admin` launch keeps:
@@ -3632,7 +3784,8 @@ enum PreviewData {
     private static func clubJSON(_ row: ClubRow, message: Bool) -> [String: Any] {
         var object: [String: Any] = [
             "id": row.id, "user_id": row.userId, "node_id": adminSlug, "role": row.role, "status": row.status,
-            "joined_at": stamp(minutesAgo: row.minutesAgo), "username": row.username, "display_name": row.name, "avatar_url": "",
+            "joined_at": stamp(minutesAgo: row.minutesAgo), "username": row.username, "display_name": namesHere[adminSlug]?[row.userId] ?? row.name, "avatar_url": "",
+            "patch_name": namesHere[adminSlug]?[row.userId] ?? "", "title": labels[adminSlug]?[row.userId] ?? "", "title_declined": false,
         ]
         if message && !row.message.isEmpty { object["join_message"] = row.message }
         if row.status == "banned", let days = row.bannedForDays { object["banned_until"] = stamp(minutesAgo: -days * 24 * 60) }
@@ -4105,6 +4258,7 @@ enum PreviewData {
         if method == "POST", path == "users/me/suspension/appeal" { return try appealWrite(fields) }
         if suspended && !suspendedMayReach(method, path) { throw suspendedRefusal }
         if let answer = try invitationWrite(method, path) { return answer }
+        if let answer = try placeWrite(method, path, fields: fields) { return answer }
         if let answer = try claimWrite(method, path, fields: fields) { return answer }
         if let answer = try adminWrite(method, path, fields: fields) { return answer }
         if let answer = try eventWrite(method, path, fields: fields) { return answer }
@@ -4200,7 +4354,7 @@ enum PreviewData {
     }
 
     private static func read<T: Decodable>(_ path: String, query: [URLQueryItem]) throws -> T {
-        let patch = #"{"id":"demo-patch","name":"Common Thread Studio","slug":"common-thread","description":"A place to make things and meet your neighbors. Open studio evenings, shared tools, and room for your next idea.","tags":["craft","community"],"member_count":12,"follower_count":34,"upcoming_event_count":4,"appearance":{"palette":"anthem","block":"ohioStar","rotation":90,"icon":"scissors"},"address":"12 Example Street","latitude":40.04,"longitude":-76.3,"website":"https://commonthread.example.org","links":[{"url":"https://makers.example.org/common-thread","label":"Our makers’ directory"}],"did":"did:web:commonthread.example.org","visibility":"public","public_member_list":"everyone","public_governance_record":"everyone","timezone":"America/New_York","accept_event_suggestions":false,"follower_permissions":{"events":true,"proposals":true,"charters":false,"members":true}}"#
+        let patch = #"{"id":"demo-patch","name":"Common Thread Studio","slug":"common-thread","description":"A place to make things and meet your neighbors. Open studio evenings, shared tools, and room for your next idea.","tags":["craft","community"],"member_count":12,"follower_count":34,"upcoming_event_count":4,"appearance":{"palette":"anthem","block":"ohioStar","rotation":90,"icon":"scissors"},"address":"12 Example Street","latitude":40.04,"longitude":-76.3,"website":"https://commonthread.example.org","links":[{"url":"https://makers.example.org/common-thread","label":"Our makers’ directory"}],"did":"did:web:commonthread.example.org","visibility":"public","nonprofit":true,"public_member_list":"everyone","public_governance_record":"everyone","timezone":"America/New_York","accept_event_suggestions":false,"follower_permissions":{"events":true,"proposals":true,"charters":false,"members":true}}"#
         let second = ##"{"id":"demo-patch-2","name":"The Listening Room","slug":"listening-room","description":"Independent music in good company.","tags":["music","venue"],"visibility":"public","public_member_list":"nobody","public_governance_record":"everyone","member_count":8,"follower_count":15,"appearance":{"block":{"grid":3,"colors":{"0,1":[1],"0,2":[2],"1,0":[1],"1,2":[1],"2,0":[2],"2,1":[1]}},"rotation":0,"bundle":["#2E7D5B","#204B4B","#D9D6AF","#D89E13"]},"timezone":"America/New_York","accept_event_suggestions":true,"follower_permissions":{"events":true,"proposals":false,"charters":false,"members":true}}"##
         let extras = extraNames.enumerated().map { index, name in
             // One patch has left this quilt, so a list has something to wear
@@ -4229,7 +4383,7 @@ enum PreviewData {
         let withheldOverview = #"{"rules":{"decision_method":"admin","leadership_model":"maintainer","leadership_venue":"patchwork","proposal_venue":"patchwork"},"admins":[],"admins_withheld":true,"proposals_withheld":true,"election":null,"seats":[],"next_term_end":"","next_contest_opens":"","membership_policy":"invite_only","member_count":8,"document_count":0,"open_proposals":0,"passed_proposals":0,"rejected_proposals":0,"needs_vote":0}"#
         let record = #"{"items":[{"kind":"vote","at":"2026-08-14T12:00:00Z","title":"Amend the studio hours","link":"/patches/common-thread/governance/demo-proposal-3","outcome":"carried"},{"kind":"vote","at":"2026-06-08T12:00:00Z","title":"Buy a second kiln","outcome":"lapsed"},{"kind":"direct","at":"2026-04-02T12:00:00Z","title":"Publish the charter","outcome":"applied","actor":"Rowan Hale"},{"kind":"council","at":"2026-03-12T12:00:00Z","title":"Council chosen at the March meeting","names":["Kit Moreno"],"stood_down":["Sam Okafor"],"entered_in_error":true},{"kind":"council","at":"2026-03-05T12:00:00Z","title":"Council chosen at the March meeting","names":["Ana Lindqvist","Kit Moreno"],"stood_down":["Sam Okafor"]},{"kind":"seat","at":"2026-02-20T12:00:00Z","title":"A seat was added","outcome":"seat_added","actor":"Rowan Hale","seats":3}],"public_governance_record":"everyone"}"#
         let json: String
-        if let governed = try adminRead(path, query: query) ?? governanceRead(path, query: query) ?? noticeboardRead(path, query: query) ?? peopleRead(path, query: query) ?? personRead(path) ?? blockRead(path) ?? claimRead(path) { json = governed } else {
+        if let governed = try placeRead(path) ?? adminRead(path, query: query) ?? governanceRead(path, query: query) ?? noticeboardRead(path, query: query) ?? peopleRead(path, query: query) ?? personRead(path) ?? blockRead(path) ?? claimRead(path) { json = governed } else {
         switch path {
         case "instance": json = #"{"name":"Sample quilt","description":"A fictional quilt for exploring the native app.","geography":{"timezone":"America/New_York","latitude":40.04,"longitude":-76.3},"neighbor_quilts":[{"name":"Neighbor quilt","url":"https://neighbor.example.org"}],"stats":{"node_count":12,"event_count":34,"member_count":5},"version":"v0.0.0-preview","submissions_enabled":true,"email_enabled":true,"ai_disclosure":"\#(aiRequired ? "required" : "optional")"}"#
         case "label": json = ###"{"published":true,"stewards":[{"username":"samplesteward","display_name":"Sample Steward","avatar_url":"","blurb":"Keeps the lights on and answers the email."}],"prose":"## Why this exists\n\nThis quilt is fictional, and so is everything on this page. It is here so the app has something to draw.\n\nThe figures below are **made up**, and *nobody* is billed for them. Even `code` and ***both at once*** are only here to be looked at.\n\n- No real money changes hands.\n- No real person is named.","cost_items":[{"service":"Sample Hosting","purpose":"the server (where all this lives)","why":"invented, for the preview","amount_minor":1200,"period":"monthly"},{"service":"Sample Domain","purpose":"the address","why":"also invented","amount_minor":1800,"period":"yearly"}],"currency":"USD","total_monthly_minor":1350,"stale":true,"stated_on":"2026-01-01","version":"v0.0.0-preview","federation":false,"multi_quilt":false,"support_url":"https://example.org/support","feedback_url":"https://example.org/feedback","seamripped_from_name":"","seamripped_from_url":""}"###
@@ -4258,8 +4412,8 @@ enum PreviewData {
         // reader is to it only where there is a session (see `relation`).
         // `viewer_trusted` is always stated and only ever true on an unclaimed
         // patch; the fixture reader holds no trusted-contributor grant.
-        case "nodes/common-thread": json = "{\"node\":\(node(patch, slug: "common-thread")),\"is_unclaimed\":false,\"lining_status\":\"diverged\",\"viewer_trusted\":false}"
-        case "nodes/listening-room": json = "{\"node\":\(node(second, slug: "listening-room")),\"is_unclaimed\":false,\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
+        case "nodes/common-thread": json = "{\"node\":\(node(patch, slug: "common-thread"))\(placesJSON("common-thread", patch)),\"is_unclaimed\":false,\"lining_status\":\"diverged\",\"viewer_trusted\":false}"
+        case "nodes/listening-room": json = "{\"node\":\(node(second, slug: "listening-room"))\(placesJSON("listening-room", second)),\"is_unclaimed\":false,\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
         case "me/nodes":
             guard signedIn else { throw APIError.unauthenticated }
             json = myNodes
@@ -4327,7 +4481,7 @@ enum PreviewData {
             // else, and it is on no list (the server's `GetEvent` rule).
             else if let event = everyEvent.first(where: { "events/\($0.id)" == path }), signedIn { json = event.json }
             else if let made = madePatches.first(where: { "nodes/\($0.slug)" == path && $0.status != "pending_review" }) {
-                json = "{\"node\":\(node(madeJSON(made), slug: made.slug)),\"is_unclaimed\":\(made.status == "unclaimed"),\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
+                json = "{\"node\":\(node(madeJSON(made), slug: made.slug))\(placesJSON(made.slug, madeJSON(made))),\"is_unclaimed\":\(made.status == "unclaimed"),\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
             }
             else if let made = madePatches.first(where: { "nodes/\($0.slug)/members" == path && $0.status == "active" }) {
                 // The founder, as the one admin a new patch has, and nobody
@@ -4340,7 +4494,7 @@ enum PreviewData {
                                   "next_cursor": "", "member_count": 1, "follower_count": 0, "public_member_list": "nobody"])
             }
             else if let index = Int(path.replacingOccurrences(of: "nodes/extra-", with: "")), extras.indices.contains(index) {
-                json = "{\"node\":\(node(extras[index], slug: "extra-\(index)")),\"is_unclaimed\":\(isUnclaimedExtra(index)),\"viewer_trusted\":false}"
+                json = "{\"node\":\(node(extras[index], slug: "extra-\(index)"))\(placesJSON("extra-\(index)", extras[index])),\"is_unclaimed\":\(isUnclaimedExtra(index)),\"viewer_trusted\":false}"
             }
             else { throw APIError.status(404) }
         }
