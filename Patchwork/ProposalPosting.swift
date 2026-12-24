@@ -101,7 +101,8 @@ enum ProposalPosting {
     }
 
     /// The act at the foot of the form, and the word it wears while it runs.
-    static func submitLabel(_ outcome: Outcome, busy: Bool) -> String {
+    static func submitLabel(_ outcome: Outcome, busy: Bool, senseCheck: Bool = false) -> String {
+        if senseCheck { return busy ? "Asking…" : "Ask" }
         switch outcome {
         case .applied: return busy ? "Applying…" : "Apply change"
         case .advisoryVote: return busy ? "Opening…" : "Open advisory vote"
@@ -343,6 +344,7 @@ enum ProposalPosting {
     /// than greying a button for a reason nobody can see.
     static func problem(_ draft: ProposalDraft, ai: AIDisclosure = .off) -> String? {
         if draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "title is required" }
+        if draft.senseCheck { return ai.missing(draft.aiUse) }
         // The web's own check, before the server's "a membership proposal
         // has to name the person it is about".
         if draft.kind == .membership && draft.nomineeID.isEmpty { return "Choose the member this nomination is about" }
@@ -405,6 +407,9 @@ struct ProposalDraft: Equatable {
     var removalKind: ProposalPosting.RemovalKind = .remove
     var banDays = ""
     var interimBan = false
+    /// A question that decides nothing, rather than a proposal: none of the
+    /// type, the person or the way it is decided applies to it.
+    var senseCheck = false
 }
 
 /// `POST nodes/{slug}/proposals`, as the web's form sends it: the title and
@@ -414,7 +419,8 @@ struct ProposalDraft: Equatable {
 struct ProposalBody: Encodable, Equatable {
     var title: String
     var body: String
-    var proposalType: String
+    /// Absent on a sense check, which is of no type.
+    var proposalType: String?
     var durationHours: Int?
     var putToVote: Bool?
     /// Only on a nomination or a removal: the person it is about.
@@ -425,15 +431,24 @@ struct ProposalBody: Encodable, Equatable {
     var removal: String?
     var banDays: Int?
     var interimBan: Bool?
+    var senseCheck: Bool?
     private enum CodingKeys: String, CodingKey {
         case title, body, proposalType = "proposal_type", durationHours = "duration_hours", putToVote = "put_to_vote"
         case targetUserId = "target_user_id", aiUse = "ai_use"
-        case removal, banDays = "ban_days", interimBan = "interim_ban"
+        case removal, banDays = "ban_days", interimBan = "interim_ban", senseCheck = "sense_check"
     }
 
     init(_ draft: ProposalDraft, rules: GovernanceRules?, isPatchAdmin: Bool, ai: AIDisclosure) {
         title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
         body = draft.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A title, a description and a window: the server refuses anything
+        // else on a sense check by name.
+        if draft.senseCheck {
+            senseCheck = true
+            durationHours = draft.durationHours
+            aiUse = ai.sent(draft.aiUse)
+            return
+        }
         proposalType = draft.kind.proposalType
         let chooses = ProposalPosting.adminChooses(rules, isPatchAdmin: isPatchAdmin)
         let outcome = ProposalPosting.outcome(rules: rules, isPatchAdmin: isPatchAdmin, putToVote: chooses && draft.putToVote)

@@ -104,7 +104,8 @@ enum Markdown {
     /// its own font — the block's face and size, at the strong weight or
     /// through the italic shear — and the intent that would make `Text` try
     /// again is taken off it.
-    static func inline(_ text: String, base: URL? = nil, setting: PWTextSetting = .body) -> AttributedString {
+    static func inline(_ text: String, base: URL? = nil, setting: PWTextSetting = .body,
+                       mentions: [Mention] = []) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true,
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
@@ -113,6 +114,7 @@ enum Markdown {
         guard var parsed = try? AttributedString(markdown: text, options: options, baseURL: base) else {
             return AttributedString(text)
         }
+        Mentions.link(&parsed, mentions, base: base)
         // A link inside a sentence is ink like the sentence, so the underline
         // is what marks it. Colour would put the app back where it started:
         // tinted phrases scattered through prose.
@@ -143,6 +145,8 @@ struct MarkdownText: View {
     var base: URL?
     /// A single return is a line break (see `Markdown.blocks`).
     var hardBreaks = false
+    /// Who the server says is mentioned in it (`Mentions.swift`).
+    var mentions: [Mention] = []
     /// Read so the document is set again when the text size changes: the
     /// emphasised runs carry fonts of their own, sized when they are made.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -154,18 +158,18 @@ struct MarkdownText: View {
                 switch block {
                 case .heading(let level, let text):
                     let setting = Markdown.setting(forHeading: level)
-                    Text(Markdown.inline(text, base: base, setting: setting))
+                    Text(Markdown.inline(text, base: base, setting: setting, mentions: mentions))
                         .font(setting.font)
                         .foregroundStyle(Color.pwText)
                         .padding(.top, 4)
                 case .paragraph(let text):
-                    Text(Markdown.inline(text, base: base)).font(Font.pw.body)
+                    Text(Markdown.inline(text, base: base, mentions: mentions)).font(Font.pw.body)
                 case .bullets(let items):
                     itemList(items) { _ in Text("•") }
                 case .numbers(let items):
                     itemList(items) { index in Text("\(index + 1).") }
                 case .quote(let text):
-                    Text(Markdown.inline(text, base: base))
+                    Text(Markdown.inline(text, base: base, mentions: mentions))
                         .font(Font.pw.body)
                         .foregroundStyle(Color.pwTextMuted)
                         .padding(.leading, 12)
@@ -188,7 +192,7 @@ struct MarkdownText: View {
                     // Inside a `List` row a bullet is offered one line and
                     // takes it, ending in an ellipsis, unless it is told its
                     // height is its own to decide.
-                    Text(Markdown.inline(item, base: base)).font(Font.pw.body)
+                    Text(Markdown.inline(item, base: base, mentions: mentions)).font(Font.pw.body)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -213,6 +217,9 @@ struct MarkdownComposer: View {
     let segmentsID: String
     let fieldID: String
     let previewID: String
+    /// The patch whose people an "@" offers; nil offers nobody.
+    var mentionsIn: String? = nil
+    var api: PatchworkAPI? = nil
     @State private var previewing = false
 
     var body: some View {
@@ -228,6 +235,7 @@ struct MarkdownComposer: View {
                     .lineLimit(lines)
                     .fieldStyle()
                     .accessibilityIdentifier(fieldID)
+                if let mentionsIn, let api { MentionSuggestions(text: $text, slug: mentionsIn, api: api) }
             }
         }
     }

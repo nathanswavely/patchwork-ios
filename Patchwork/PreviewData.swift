@@ -1706,6 +1706,23 @@ enum PreviewData {
         return overviewJSON(slug, base: serialize(object))
     }
     private static var proposalSerial = 0
+    /// Edits and "What happens next" notes, by proposal. The studio hours
+    /// carry a note, and the evening session has been edited once.
+    private static var revisionRows: [String: [[String: Any]]] = [
+        "demo-proposal": [["id": "revision-1", "revision_number": 1, "title": "Add a Tuesday evening session",
+                           "body": "Saturdays fill up. A second session on Tuesdays would let people who work weekends take part.",
+                           "proposed_body": "", "change_note": "Said what it would cost", "author_name": "Imani Osei",
+                           "created_at": stamp(minutesAgo: 2 * 24 * 60)]],
+    ]
+    private static var outcomeRows: [String: [[String: Any]]] = [
+        "demo-proposal-3": [["id": "outcome-0", "body": "The new hours start on the first Saturday of the month.", "review_on": NSNull(),
+                             "created_at": stamp(minutesAgo: 40 * 24 * 60), "author_id": "u2", "author_name": "Imani Osei",
+                             "struck": false, "can_strike": false]],
+    ]
+    private static func mayAddOutcome(_ p: FixtureProposal) -> Bool {
+        let settled = ["approved", "rejected"].contains(p.status) || (p.senseCheck && p.state == "sounded")
+        return settled && !p.isElection && p.removal.isEmpty && signedIn && (role(p.slug) == "admin" || (p.authorId == me && inRoom(p.slug)))
+    }
     private static let me = "demo-user"
     private static var myName: String { (accountFields["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Sample Reader" }
 
@@ -1735,8 +1752,8 @@ enum PreviewData {
         let id: String
         let slug: String
         let nodeId: String
-        let title: String
-        let body: String
+        var title: String
+        var body: String
         var type = "action"
         let author: String
         let authorId: String
@@ -2022,6 +2039,8 @@ enum PreviewData {
         fields["my_vote"] = mine?.value ?? ""
         fields["reject_needs_reason"] = p.rejectNeedsReason && open
         fields["my_reason_comment_id"] = mine.flatMap { liveReason($0, on: p) }.map { $0 as Any } ?? NSNull()
+        fields["outcomes"] = outcomeRows[p.id] ?? []
+        fields["can_add_outcome"] = mayAddOutcome(p)
         fields["eligible_voters"] = p.eligible
         fields["can_vote"] = open && inRoom(p.slug)
         fields["voting_terms"] = [
@@ -2342,6 +2361,38 @@ enum PreviewData {
                 p.candidates.removeAll { $0.userId == me }
                 proposals[index] = p
                 return ""
+            case ("POST", ["revisions"]):
+                guard p.authorId == me else { throw APIError.message("only the author can revise a proposal", status: 403) }
+                guard p.status == "open", !p.isElection else { throw APIError.message("only an open proposal can be revised", status: 409) }
+                let note = ((fields["change_note"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !note.isEmpty else { throw APIError.message("change_note is required", status: 400) }
+                let number = (revisionRows[p.id] ?? []).count + 1
+                revisionRows[p.id, default: []].append([
+                    "id": "revision-\(p.id)-\(number)", "revision_number": number, "title": p.title, "body": p.body, "proposed_body": "",
+                    "change_note": note, "author_name": myName, "created_at": stamp(minutesAgo: 0),
+                ])
+                if let title = fields["title"] as? String { p.title = title }
+                if let body = fields["body"] as? String { p.body = body }
+                if p.senseCheck { p.senseAnswers = [:] }
+                proposals[index] = p
+                return "{\"id\":\"revision-\(p.id)-\(number)\"}"
+            case ("POST", ["outcomes"]):
+                guard mayAddOutcome(p) else { throw APIError.message("only its author or a patch admin can add a note", status: 403) }
+                let body = ((fields["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !body.isEmpty else { throw APIError.message("write what happens next", status: 400) }
+                let id = "outcome-\((outcomeRows[p.id] ?? []).count + 1)"
+                outcomeRows[p.id, default: []].append([
+                    "id": id, "body": body, "review_on": (fields["review_on"] as? String).map { $0 as Any } ?? NSNull(),
+                    "created_at": stamp(minutesAgo: 0), "author_id": me, "author_name": myName, "struck": false, "can_strike": true,
+                ])
+                return "{\"id\":\"\(id)\"}"
+            case ("POST", let rest) where rest.count == 3 && rest[0] == "outcomes" && rest[2] == "strike":
+                guard let at = (outcomeRows[p.id] ?? []).firstIndex(where: { $0["id"] as? String == rest[1] }) else {
+                    throw APIError.message("note not found", status: 404)
+                }
+                outcomeRows[p.id]![at].merge(["struck": true, "struck_by_author": true, "struck_at": stamp(minutesAgo: 0),
+                                              "struck_by_name": myName, "can_strike": false, "body": ""]) { $1 }
+                return #"{"status":"struck"}"#
             case ("PUT", ["sense-answer"]), ("DELETE", ["sense-answer"]):
                 // `senseAnswerGate`, in its order and words.
                 guard p.senseCheck else { throw APIError.message("this proposal is not a sense check", status: 409) }
@@ -2827,6 +2878,20 @@ enum PreviewData {
         if removal.isEmpty, !target.isEmpty, let problem = nominationProblem(slug: slug, nominee: target) {
             throw APIError.message(problem, status: 409)
         }
+        // A sense check carries a title, a description and a window alone.
+        if fields["sense_check"] as? Bool == true {
+            guard fields["proposal_type"] == nil, fields["put_to_vote"] == nil, target.isEmpty else {
+                throw APIError.message("a sense check carries only a title, a description and a window", status: 400)
+            }
+            proposalSerial += 1
+            let asked = FixtureProposal(
+                id: "new-proposal-\(proposalSerial)", slug: slug, nodeId: slug == "common-thread" ? "demo-patch" : (slug == "listening-room" ? "demo-patch-2" : slug),
+                title: title, body: (fields["body"] as? String) ?? "", type: "other", author: myName, authorId: me, state: "sounding",
+                createdMinutesAgo: 0, endsInMinutes: ((fields["duration_hours"] as? Int) ?? 72) * 60,
+                senseCheck: true, aiUse: fields["ai_use"] as? String)
+            proposals.append(asked)
+            return serialize(listFields(asked))
+        }
         let targetDoc = (fields["target_doc"] as? String) ?? ""
         let rules = fixtureRules[slug] ?? FixtureRules()
         var hours = (fields["duration_hours"] as? Int) ?? 0
@@ -2880,6 +2945,7 @@ enum PreviewData {
             guard readable(p) else { throw APIError.message("proposal not found", status: 404) }
             if parts.count == 2 { return serialize(detailFields(p)) }
             if parts[2] == "comments" { return threadJSON(p.id) }
+            if parts[2] == "revisions" { return serialize(["items": revisionRows[p.id] ?? []]) }
             return nil
         }
         if parts.count == 3, parts[0] == "nodes", parts[2] == "proposals", parts[1] != "extra-1" {
@@ -3099,6 +3165,23 @@ enum PreviewData {
         return "{\"status\":\"\(status)\"}"
     }
 
+    /// Who pinned what, and who reacted to what, by the thing's own path.
+    private static var pins: Set<String> = ["notice-4", "notice-r1"]
+    private static var reacted: [String: [String: Set<String>]] = [
+        "notices/notice-4": ["\u{1F44D}": ["u2", "u3"]], "notices/notice-r1": ["\u{1F389}": ["rc2"]],
+    ]
+    private static func reactionRows(_ path: String) -> [[String: Any]] {
+        Discussion.emoji.compactMap { emoji in
+            guard let holders = reacted[path]?[emoji], !holders.isEmpty else { return nil }
+            return ["emoji": emoji, "count": holders.count, "me": holders.contains(me)]
+        }
+    }
+    /// The people of these rooms whom a body names, as the server sends them.
+    private static func mentioned(_ body: String) -> [[String: Any]] {
+        [("rowan", "Rowan Hale"), ("imani", "Imani Osei"), ("deemarsh", "Dee Marsh"), ("kofi", "Kofi Adu")]
+            .filter { body.contains("@" + $0.0) }.map { ["user_id": $0.0, "username": $0.0, "display_name": $0.1] }
+    }
+
     private static func noticeJSON(_ n: FixtureNotice) -> [String: Any] {
         [
             "id": n.id, "node_id": boards[n.slug]?.nodeId ?? "", "author_id": n.authorId,
@@ -3108,6 +3191,8 @@ enum PreviewData {
             "updated_at": stamp(minutesAgo: n.editedMinutesAgo ?? n.createdMinutesAgo),
             "author_username": n.authorUsername, "author_display_name": n.authorName,
             "reply_count": noticeReplies.filter { $0.noticeId == n.id }.count,
+            "pinned_at": pins.contains(n.id) ? stamp(minutesAgo: 0) as Any : NSNull(),
+            "reactions": reactionRows("notices/\(n.id)"), "mentions": mentioned(n.body),
             "ai_use": n.aiUse.map { $0 as Any } ?? NSNull(),
         ].merging(hasBlocked(n.authorId)
             ? ["title": "", "body": "", "image_url": "", "image_alt": "", "hidden_by_block": true] : [:]) { $1 }
@@ -3118,6 +3203,7 @@ enum PreviewData {
             "id": r.id, "notice_id": r.noticeId, "author_id": r.authorId, "body": r.body,
             "created_at": stamp(minutesAgo: r.createdMinutesAgo), "updated_at": stamp(minutesAgo: r.createdMinutesAgo),
             "author_username": r.authorUsername, "author_display_name": r.authorName,
+            "reactions": reactionRows("replies/\(r.id)"), "mentions": mentioned(r.body),
         ].merging(hasBlocked(r.authorId) ? ["body": "", "hidden_by_block": true] : [:]) { $1 }
     }
 
@@ -3144,14 +3230,26 @@ enum PreviewData {
 
     private static func noticeboardRead(_ path: String, query: [URLQueryItem]) throws -> String? {
         let parts = path.split(separator: "/").map(String.init)
+        if parts.count == 3, parts[0] == "nodes", parts[2] == "moderation-log" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard inRoom(parts[1]) else { throw APIError.message("not found", status: 404) }
+            return serialize(["items": [
+                ["id": "log-2", "at": stamp(minutesAgo: 3 * day), "kind": "notice_removed", "actor": ["name": "Dee Marsh", "username": "deemarsh"]],
+                ["id": "log-1", "at": stamp(minutesAgo: 20 * day), "kind": "banned", "actor": ["name": "Dee Marsh", "username": "deemarsh"],
+                 "subject": ["name": "Max Stone", "username": "max"], "ended": true],
+            ] as [[String: Any]], "next_cursor": "", "earliest_at": stamp(minutesAgo: 20 * day)])
+        }
         if parts.count == 3, parts[0] == "nodes", parts[2] == "notices" {
             guard signedIn else { throw APIError.unauthenticated }
             guard let board = boards[parts[1]], inRoom(parts[1]) else { throw APIError.message("not found", status: 404) }
-            let answer = page(notices.filter { $0.slug == parts[1] }, id: { $0.id }, query: query)
+            // The pinned ones lead.
+            let rows = notices.filter { $0.slug == parts[1] }
+            let answer = page(rows.filter { pins.contains($0.id) } + rows.filter { !pins.contains($0.id) }, id: { $0.id }, query: query)
             return serialize([
                 "items": answer.rows.map(noticeJSON), "next_cursor": answer.next,
                 "may_post": board.posting == "members" || role(parts[1]) == "admin",
                 "replies_default": board.repliesDefault, "notice_posting": board.posting,
+                "may_pin": role(parts[1]) == "admin",
             ])
         }
         guard parts.first == "notices", parts.count == 2 || (parts.count == 3 && parts[2] == "replies") else { return nil }
@@ -3161,6 +3259,7 @@ enum PreviewData {
             return serialize([
                 "notice": noticeJSON(n), "node_slug": n.slug,
                 "may_edit": n.authorId == me, "may_manage": n.authorId == me || role(n.slug) == "admin",
+                "may_pin": role(n.slug) == "admin",
             ])
         }
         let answer = page(noticeReplies.filter { $0.noticeId == n.id }, id: { $0.id }, query: query)
@@ -3231,6 +3330,16 @@ enum PreviewData {
             return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
         }
 
+        // {notices|replies}/{id}/reactions[/{emoji}], for the thing's room.
+        if parts.count >= 3, parts[2] == "reactions" {
+            let path = parts[0] + "/" + parts[1]
+            let held = parts[0] == "replies" ? noticeReplies.first { $0.id == parts[1] }?.noticeId ?? "" : parts[1]
+            _ = try noticeIndex(held)
+            if method == "POST" { reacted[path, default: [:]][(fields["emoji"] as? String) ?? "", default: []].insert(me) }
+            else if parts.count == 4 { reacted[path]?[parts[3].removingPercentEncoding ?? parts[3]]?.remove(me) }
+            return serialize(["reactions": reactionRows(path)])
+        }
+
         if parts[0] == "replies" {
             guard parts.count == 2, let index = noticeReplies.firstIndex(where: { $0.id == parts[1] }) else {
                 throw APIError.message("reply not found", status: 404)
@@ -3260,6 +3369,16 @@ enum PreviewData {
                                      body: body.trimmingCharacters(in: .whitespacesAndNewlines), createdMinutesAgo: 0)
             noticeReplies.append(reply)
             return serialize(replyJSON(reply))
+        }
+        if parts.count == 3, parts[2] == "pin" {
+            guard role(notice.slug) == "admin" else { throw APIError.message("insufficient permissions", status: 403) }
+            if method == "PUT" {
+                guard pins.intersection(notices.filter { $0.slug == notice.slug }.map(\.id)).subtracting([notice.id]).count < 3 else {
+                    throw APIError.message("three notices are already pinned; unpin one first", status: 409)
+                }
+                pins.insert(notice.id)
+            } else { pins.remove(notice.id) }
+            return serialize(noticeJSON(notice))
         }
         guard parts.count == 2 else { throw APIError.status(405) }
         switch method {

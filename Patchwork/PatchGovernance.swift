@@ -197,7 +197,8 @@ struct PatchGovernanceHome: View {
         // room's own stack, so Back is the room with it already counted.
         .sheet(isPresented: $composing, onDismiss: { if let made { opened = made; self.made = nil } }) {
             ProposalFormSheet(slug: patch.slug, rules: overview?.rules, seats: overview?.seats ?? [],
-                              nextContestOpens: overview?.nextContestOpens, isPatchAdmin: standing == .active(.admin)) { proposal in
+                              nextContestOpens: overview?.nextContestOpens, isPatchAdmin: standing == .active(.admin),
+                              asksSense: overview?.openSenseChecks != nil) { proposal in
                 made = proposal
                 stale = true
             }
@@ -216,7 +217,8 @@ struct PatchGovernanceHome: View {
     /// own door opens the same form.
     private var proposalList: some View {
         PatchProposalList(quilt: quilt, slug: patch.slug, rules: overview?.rules, seats: overview?.seats ?? [],
-                          nextContestOpens: overview?.nextContestOpens, close: close) { stale = true }
+                          nextContestOpens: overview?.nextContestOpens, asksSense: overview?.openSenseChecks != nil,
+                          close: close) { stale = true }
     }
     /// What an admin of the patch still does on the website: rare desk
     /// work, each a deliberate act on the whole patch's record.
@@ -509,6 +511,8 @@ struct PatchProposalList: View {
     var rules: GovernanceRules? = nil
     var seats: [GovernanceSeat] = []
     var nextContestOpens: String? = nil
+    /// The quilt keeps sense checks (its overview counts them).
+    var asksSense = false
     var close: (() -> Void)? = nil
     /// Something here changed: whoever counts these is out of date.
     var changed: () -> Void = {}
@@ -600,7 +604,7 @@ struct PatchProposalList: View {
         }
         .sheet(isPresented: $composing, onDismiss: { if let made { opened = made; self.made = nil } }) {
             ProposalFormSheet(slug: slug, rules: rules, seats: seats, nextContestOpens: nextContestOpens,
-                              isPatchAdmin: standing == .active(.admin)) { proposal in
+                              isPatchAdmin: standing == .active(.admin), asksSense: asksSense) { proposal in
                 made = proposal
                 changed()
                 // Open is where a new proposal is, unless it was applied.
@@ -729,6 +733,9 @@ struct GovernanceRecordList: View {
                         .fixedSize(horizontal: false, vertical: true)
                     if let summary = entry.summary, !summary.isEmpty {
                         Text(summary).font(Font.pw.footnote).strikethrough(entry.struck).foregroundStyle(Color.pwTextMuted)
+                    }
+                    if let note = entry.note, !note.isEmpty {
+                        Text("Latest note: \(note)").font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
                     }
                     if entry.struck {
                         Text(GovernanceRecordEntry.struckNote).font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)

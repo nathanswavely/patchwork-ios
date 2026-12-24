@@ -940,6 +940,10 @@ struct Proposal: Decodable, Identifiable, Hashable {
     /// Why the voter list is or is not names, for this reader: `shown`,
     /// `after_close`, `withdrawn`, `room_only` or `never` (a removal only).
     var voterNames: String? = nil
+    /// What happens next, on a settled one, and whether the reader may add
+    /// to it (`ProposalChanges.swift`).
+    var outcomes: [OutcomeNote]? = nil
+    var canAddOutcome: Bool? = nil
     var isSenseCheck: Bool {
         switch senseCheck {
         case .row, .detail: return true
@@ -1128,6 +1132,8 @@ struct GovernanceRecordEntry: Decodable, Identifiable, Hashable {
     var enteredInError: Bool? = nil
     /// On a seat added or removed: how many seats the council had after it.
     var seats: Int? = nil
+    /// The latest standing note on what happens next.
+    var note: String? = nil
     var id: String { "\(kind)|\(at ?? "")|\(title)|\(outcome ?? "")" }
     var struck: Bool { enteredInError == true }
     /// Said under a struck entry, in words and not only by the line through

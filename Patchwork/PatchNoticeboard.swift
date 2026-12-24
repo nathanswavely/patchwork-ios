@@ -30,6 +30,8 @@ struct PatchNoticeboard: View {
     @State private var mayPost = false
     @State private var repliesDefault = true
     @State private var posting = "members"
+    /// Said by the quilt only where notices pin and the log exists.
+    @State private var keepsLog = false
     @State private var loading = false
     @State private var loaded = false
     @State private var loadingMore = false
@@ -75,6 +77,12 @@ struct PatchNoticeboard: View {
                         .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("noticeboardHint")
+                    if keepsLog {
+                        NavigationLink { ModerationLogView(quilt: quilt, slug: patch.slug, close: close) } label: {
+                            Text("Moderation log").font(Font.pw.body).foregroundStyle(Color.pwText)
+                        }
+                        .accessibilityIdentifier("moderationLog")
+                    }
                 }
                 if !notices.isEmpty {
                     Section {
@@ -224,6 +232,7 @@ struct PatchNoticeboard: View {
             mayPost = page.mayPost
             repliesDefault = page.repliesDefault
             posting = page.noticePosting
+            keepsLog = page.mayPin != nil
             outside = false
             error = nil
             loaded = true
@@ -289,6 +298,7 @@ struct NoticeRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             Text(byline).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
             HStack(spacing: 8) {
+                if notice.pinned { NoticePill(text: "pinned") }
                 if AIUse.generated(notice.aiUse) { MadeWithAITag() }
                 if notice.membersTold { NoticePill(text: "members told") }
                 if notice.repliesOpen {
@@ -342,6 +352,12 @@ struct NoticeFormSheet: View {
         }
     }
 
+    private var slug: String? {
+        switch mode {
+        case .new(let slug, _): return slug
+        case .edit(let notice): return session.memberships.first { $0.nodeId == notice.nodeId }?.nodeSlug
+        }
+    }
     private var isNew: Bool { if case .new = mode { return true } else { return false } }
     private var hasImage: Bool { !draft.imageURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var ready: Bool { !busy && !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -363,7 +379,8 @@ struct NoticeFormSheet: View {
                         field("Notice") {
                             MarkdownComposer(text: $draft.body, title: "Notice", placeholder: "Markdown is supported.",
                                              base: session.quilt.url, segmentsID: "noticeWritePreview",
-                                             fieldID: "noticeBody", previewID: "noticePreview")
+                                             fieldID: "noticeBody", previewID: "noticePreview",
+                                             mentionsIn: slug, api: session.api)
                         }
                         field("Image address", hint: "Link a flyer or photo you already have online. Patchwork points at it and never keeps a copy.") {
                             TextField(text: $draft.imageURL, prompt: Text(verbatim: "https://…")) { Text("Image address") }

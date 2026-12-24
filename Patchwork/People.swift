@@ -285,5 +285,11 @@ extension View {
     /// ignored.
     func personDestination(_ username: Binding<String?>, quilt: Quilt, close: (() -> Void)? = nil) -> some View {
         navigationDestination(item: username) { PersonProfile(quilt: quilt, username: $0, close: close) }
+            // A mention in the text is a link to the same place.
+            .environment(\.openURL, OpenURLAction { url in
+                guard let person = Mentions.person(url, on: quilt.url) else { return .systemAction }
+                username.wrappedValue = person
+                return .handled
+            })
     }
 }
