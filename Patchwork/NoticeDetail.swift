@@ -87,6 +87,7 @@ struct NoticeDetailView: View {
                             .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("noticeStatus")
+                            .id(StatusLine.id)
                     }
                 }
                 article
@@ -106,6 +107,7 @@ struct NoticeDetailView: View {
             }.listRows()
         }
         .groundedList()
+        .scrollsToStatus(status)
         .navigationTitle("Notice").navigationBarTitleDisplayMode(.inline)
         .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
         .scrollDismissesKeyboard(.interactively)

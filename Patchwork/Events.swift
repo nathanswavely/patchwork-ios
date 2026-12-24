@@ -414,6 +414,7 @@ struct EventDetail: View {
                         .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("eventStatus")
+                        .id(StatusLine.id)
                 }
             }
             if event.awaitingReview {
@@ -478,6 +479,7 @@ struct EventDetail: View {
             }.listRows()
         }
         .groundedList()
+        .scrollsToStatus(status)
         .navigationTitle("Event").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ShareLink(item: permalink) }
