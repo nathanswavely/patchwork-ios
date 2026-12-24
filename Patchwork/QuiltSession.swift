@@ -512,6 +512,16 @@ struct LaunchLens: Equatable {
     /// Where the reader stands with one patch, or nowhere.
     func standing(for slug: String) -> Standing? { Self.standing(in: memberships, for: slug) }
 
+    /// The role marks the quilt wears, by slug. My Quilt wears none: every
+    /// tile on it is there because of a relationship, so a mark would say
+    /// nothing.
+    var quiltRoles: [String: MembershipRole] {
+        guard scope == .whole else { return [:] }
+        return memberships.reduce(into: [:]) { roles, row in
+            if case let .active(role)? = row.standing, let slug = row.nodeSlug { roles[slug] = role }
+        }
+    }
+
     /// The same lookup as a value, so the index can be read without a quilt.
     nonisolated static func standing(in rows: [Membership], for slug: String) -> Standing? {
         rows.first { $0.nodeSlug == slug }?.standing

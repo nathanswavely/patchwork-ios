@@ -131,6 +131,10 @@ struct Patch: Decodable, Identifiable, Hashable {
     let latitude: Double?
     let longitude: Double?
     let eventCount: Int?
+    /// The events that size a tile: a repeating event counted once, however
+    /// many dates it has (web ADR 2026-12-20). Absent on an older quilt,
+    /// where every date counts as it did before.
+    let sizingEventCount: Int?
     let upcomingEventCount: Int?
     let isUnclaimed: Bool?
     let status: String?
@@ -179,6 +183,8 @@ struct Patch: Decodable, Identifiable, Hashable {
     /// since the profile draws no patch image.
     var aiUse: String? = nil
     var imageAi: String? = nil
+    /// Sizing activity in member-equivalents, for the quilt and the map alike.
+    var activity: Int { (memberCount ?? 0) + (sizingEventCount ?? eventCount ?? 0) + (followerCount ?? 0) / 3 }
     var communityListing: Bool { isUnclaimed == true || status == "unclaimed" }
 }
 

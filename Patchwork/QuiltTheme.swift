@@ -198,10 +198,17 @@ enum QuiltTheme {
     /// Ink or paper for an arbitrary fill: WCAG luminance, with the threshold
     /// favouring ink on mid-tones the way the web does.
     static func textOnColor(_ hex: String) -> UIColor {
-        guard let rgb = components(hex), hex.count >= 7 else { return .white }
-        func channel(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-        let lum = 0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
+        guard let lum = luminance(hex), hex.count >= 7 else { return .white }
         return lum > 0.18 ? UIColor(hex: "#151820")! : .white
+    }
+    /// WCAG relative luminance, under a black wash of `dim` opacity.
+    static func luminance(_ hex: String, dim: Double = 0) -> Double? {
+        guard let rgb = components(hex) else { return nil }
+        func channel(_ value: Double) -> Double {
+            let v = value * (1 - dim)
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(rgb.r) + 0.7152 * channel(rgb.g) + 0.0722 * channel(rgb.b)
     }
 
     /// Multiply each channel by (1 − amount), as the web's `darken` does.

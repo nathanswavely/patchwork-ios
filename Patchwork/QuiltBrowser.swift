@@ -76,7 +76,8 @@ struct QuiltBrowser: View {
                 }
                 .background(Color.pwGround.ignoresSafeArea())
             } else if mode == "Quilt" {
-                QuiltCanvas(tiles: session.tiles, patches: filtered, tagMotifs: session.tagMotifs, colorMode: session.colorMode) { open($0) }
+                QuiltCanvas(tiles: session.tiles, patches: filtered, tagMotifs: session.tagMotifs, colorMode: session.colorMode,
+                            roles: session.quiltRoles) { open($0) }
                     .ignoresSafeArea()
             } else if mode == "Map" {
                 QuiltMap(patches: filtered,

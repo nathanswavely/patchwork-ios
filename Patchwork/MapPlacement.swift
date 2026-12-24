@@ -13,7 +13,7 @@ enum MapPlacement {
     /// The quilt's own sizing measure, so the heaviest patch anchors its
     /// cluster, sits on top of its neighbours and wins the name.
     static func activity(_ patch: Patch) -> Int {
-        (patch.memberCount ?? 0) + (patch.eventCount ?? 0) + (patch.followerCount ?? 0) / 3
+        patch.activity
     }
 
     /// One marker's input: an id, its weight, and where it lands on screen.
