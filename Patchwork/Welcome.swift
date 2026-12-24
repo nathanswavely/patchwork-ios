@@ -27,7 +27,7 @@ struct AgreementLine: View {
                 return .handled
             })
             .accessibilityIdentifier("agreementLine")
-            .sheet(item: $reading) { doc in
+            .quiltSheet(item: $reading) { doc in
                 NavigationStack {
                     LegalView(doc: doc)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { reading = nil } } }

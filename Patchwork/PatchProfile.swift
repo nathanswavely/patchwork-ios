@@ -98,7 +98,7 @@ struct PatchSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $opened) { EventDetail(quilt: session.quilt, initial: $0, close: close) }
         }
-        .sheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
+        .quiltSheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
             if case .form(let right) = eventDoor {
                 EventFormSheet(patch: patch, right: right, unclaimed: isUnclaimed, zone: session.eventZone(for: patch),
                                followersAllowed: patch.followerPermissions?.events != false) { event in
@@ -109,8 +109,8 @@ struct PatchSheet: View {
             }
         }
         .signInGate($signingIn)
-        .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
-        .sheet(isPresented: $editing) {
+        .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .quiltSheet(isPresented: $editing) {
             EditPatchSheet(slug: patch.slug) {
                 feedback = RelationshipFeedback(text: PatchEditing.saved, refused: false)
                 Task { await load() }

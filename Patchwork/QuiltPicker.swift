@@ -104,7 +104,7 @@ struct QuiltPicker: View {
         .groundedList()
         .navigationTitle("Choose a quilt")
         .searchable(text: $search, prompt: "Find a quilt")
-        .sheet(item: $pending) { quilt in
+        .quiltSheet(item: $pending) { quilt in
             NavigationStack {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {

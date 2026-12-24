@@ -184,7 +184,7 @@ private struct DecliningSuggestions: ViewModifier {
     @ObservedObject var queue: SuggestionQueue
     let session: QuiltSession
     func body(content: Content) -> some View {
-        content.sheet(item: $queue.declining) { submission in
+        content.quiltSheet(item: $queue.declining) { submission in
             DeclineSuggestionSheet(submission: submission) { note in
                 Task { await queue.review(submission, approve: false, note: note, session: session) }
             }

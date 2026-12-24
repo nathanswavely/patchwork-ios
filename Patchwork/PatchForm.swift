@@ -160,7 +160,7 @@ struct AddPatchDoor: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("dashboardAddPatch")
-        .sheet(isPresented: $adding, onDismiss: { session.sheetDismissed() }) { NewPatchSheet() }
+        .quiltSheet(isPresented: $adding, onDismiss: { session.sheetDismissed() }) { NewPatchSheet() }
     }
 }
 

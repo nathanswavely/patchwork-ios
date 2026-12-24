@@ -773,7 +773,7 @@ struct YourDataSettings: View {
         .groundedList()
         .navigationTitle("Your data")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $taker.file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
+        .quiltSheet(item: $taker.file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
     }
 
     private func take(_ title: String, path: String, fallback: String, id: String) -> some View {

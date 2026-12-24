@@ -74,11 +74,11 @@ struct AddToCalendarMenu: View {
             Label("Add to calendar", systemImage: "calendar.badge.plus")
         }
         .accessibilityIdentifier("addToCalendarMenu")
-        .sheet(item: $draft) { draft in
+        .quiltSheet(item: $draft) { draft in
             EventEditSheet(store: store, draft: draft) { self.draft = nil }
                 .ignoresSafeArea()
         }
-        .sheet(item: $file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
+        .quiltSheet(item: $file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
         .alert("Patchwork can’t reach your calendar", isPresented: $denied) {
             Button("Open Settings") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) }
             Button("Not now", role: .cancel) {}
