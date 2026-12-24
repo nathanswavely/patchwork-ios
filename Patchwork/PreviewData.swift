@@ -2888,7 +2888,7 @@ enum PreviewData {
                 id: "new-proposal-\(proposalSerial)", slug: slug, nodeId: slug == "common-thread" ? "demo-patch" : (slug == "listening-room" ? "demo-patch-2" : slug),
                 title: title, body: (fields["body"] as? String) ?? "", type: "other", author: myName, authorId: me, state: "sounding",
                 createdMinutesAgo: 0, endsInMinutes: ((fields["duration_hours"] as? Int) ?? 72) * 60,
-                senseCheck: true, aiUse: fields["ai_use"] as? String)
+                aiUse: fields["ai_use"] as? String, senseCheck: true)
             proposals.append(asked)
             return serialize(listFields(asked))
         }
