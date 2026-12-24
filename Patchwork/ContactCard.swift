@@ -345,13 +345,12 @@ struct ContactCardSettings: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
-        .sheet(item: $editing) { target in
+        .quiltSheet(item: $editing) { target in
             ContactItemEditor(target: target) { said in
                 note = said
                 failure = nil
                 Task { await load() }
             }
-            .environmentObject(session)
         }
     }
 

@@ -153,7 +153,7 @@ struct QuiltInfoFooter: View {
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.top, 12)
         .textCase(nil)
-        .sheet(item: $opened) { page in
+        .quiltSheet(item: $opened) { page in
             NavigationStack { page.view.modifier(SheetDone()) }
         }
     }

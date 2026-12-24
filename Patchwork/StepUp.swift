@@ -232,7 +232,7 @@ private struct StepUpPresenter: ViewModifier {
     let api: PatchworkAPI
     let suspended: Bool
     func body(content: Content) -> some View {
-        content.sheet(item: $gate.prompt, onDismiss: { gate.dismissed() }) { _ in
+        content.quiltSheet(item: $gate.prompt, onDismiss: { gate.dismissed() }) { _ in
             StepUpSheet(api: api, suspended: suspended) { gate.finish($0) }
         }
     }
@@ -673,7 +673,7 @@ struct RecoveryCodesSection: View {
             Text("A recovery code signs you in without email, and confirms things that can’t be undone. Each code works once.")
                 .font(Font.pw.caption).foregroundStyle(Color.pwTextMuted).textCase(nil)
         }
-        .sheet(isPresented: $sharing) {
+        .quiltSheet(isPresented: $sharing) {
             ShareSheet(items: [fresh.joined(separator: "\n")]).presentationDetents([.medium, .large])
         }
     }

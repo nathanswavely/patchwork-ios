@@ -86,7 +86,7 @@ struct Dashboard: View {
         .background(Color.pwGround.ignoresSafeArea())
         .navigationTitle("Dashboard").navigationBarTitleDisplayMode(.inline)
         .modifier(DiscoveryToolbar())
-        .sheet(isPresented: $notifications, onDismiss: { session.sheetDismissed() }) { NotificationsSheet() }
+        .quiltSheet(isPresented: $notifications, onDismiss: { session.sheetDismissed() }) { NotificationsSheet() }
         .refreshable { await load() }
         .task { await load() }
         // An event edited or deleted from a page pushed over this one.

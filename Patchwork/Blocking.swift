@@ -269,7 +269,7 @@ private struct BlockFlow: ViewModifier {
     @State private var reportNext: ReportTarget?
 
     func body(content: Content) -> some View {
-        content.sheet(item: $target, onDismiss: {
+        content.quiltSheet(item: $target, onDismiss: {
             guard let next = reportNext else { return }
             reportNext = nil
             reporting = next

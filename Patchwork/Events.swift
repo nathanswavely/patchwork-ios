@@ -88,7 +88,7 @@ struct EventList: View {
             if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
         }
         .overlay { emptyState }
-        .sheet(isPresented: $pickingRange) { CustomRangeSheet(filter: $dates, timeZone: zone) }
+        .quiltSheet(isPresented: $pickingRange) { CustomRangeSheet(filter: $dates, timeZone: zone) }
         .task { if !loaded { await load() } }
         .onChange(of: dates) { _, _ in Task { await load() } }
         .onChange(of: session.scope) { _, _ in if slug == nil { Task { await load() } } }
@@ -440,7 +440,7 @@ struct EventDetail: View {
         } message: {
             Text(EventEditing.deleteMessage(pending: event.awaitingReview))
         }
-        .sheet(isPresented: $editing) {
+        .quiltSheet(isPresented: $editing) {
             EventFormSheet(editing: event, door: editDoor, followersAllowed: followersAllowed) { updated in
                 // Back in review says so on the form's own card, and then
                 // in the banner here; anything else is the web's toast.

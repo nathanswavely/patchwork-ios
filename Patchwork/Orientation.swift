@@ -59,7 +59,7 @@ struct IntroCard: View {
         // Reading About is the card's job done, so it closes behind the
         // page rather than waiting on the foot of the quilt for a second
         // answer it has already had.
-        .sheet(item: $page, onDismiss: dismiss) { page in
+        .quiltSheet(item: $page, onDismiss: dismiss) { page in
             NavigationStack { page.view.modifier(IntroDone()) }
         }
     }
@@ -114,7 +114,7 @@ struct FirstLookCard: View {
         .animation(.smooth, value: counts)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("firstLook")
-        .sheet(item: $page) { page in
+        .quiltSheet(item: $page) { page in
             NavigationStack { page.view.modifier(IntroDone()) }
         }
     }
