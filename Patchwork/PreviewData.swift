@@ -469,6 +469,9 @@ enum PreviewData {
     /// generated during a preview session is too new to confirm anything
     /// until the next sign-in, exactly as on a quilt.
     private static var batchPredatesSession = true
+    /// `--preview-old-session`: the sign-in is older than the quilt's fresh
+    /// window, so a new set of codes asks for a proof (web v0.45.0).
+    private static let oldSessionLaunch = ProcessInfo.processInfo.arguments.contains("--preview-old-session")
     /// The five-minute window, as a flag.
     private static var stepUpOpen = false
     private static var unusedCodes: Int { batch.filter { !spent.contains($0) }.count }
@@ -520,6 +523,11 @@ enum PreviewData {
             accountFields = current
             return account
         case ("POST", "auth/recovery-codes"):
+            // `requireFactorPresence`, for a reader with codes and no passkey.
+            if oldSessionLaunch, unusedCodes > 0, !stepUpOpen {
+                throw refuse(403, "Confirm with a recovery code, or sign out and back in: for a few minutes after signing in you can change your passkeys and recovery codes.",
+                             code: "passkey_required", extra: ",\"fresh_signin_minutes\":15")
+            }
             let alphabet = Array(RecoveryCode.alphabet)
             let codes = (0..<10).map { _ in
                 (0..<3).map { _ in String((0..<4).map { _ in alphabet.randomElement()! }) }.joined(separator: "-")

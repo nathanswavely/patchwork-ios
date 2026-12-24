@@ -8,7 +8,8 @@ features first, then member actions, in a native iOS feel rather than the web's
 styling.
 
 **Last checked:** web `v0.38.0` (`54c03ec`) against app main `9abfd28`, on
-2026-12-06.
+2026-12-06. Since then only the release notes' client sections have been
+read, through `v0.45.0`; the route table has not been compared again.
 
 ## Keeping it current
 
@@ -90,6 +91,9 @@ two to each other.
 | Removal votes keep their names back (v0.43.0, client-breaking) | Built | `VoteRules.voterNamesNote`, `ProposalDetail` | The web's sentence for `voter_names` (`after_close`, `withdrawn`, `room_only`, `never`) stands in place of the voter list, with no Show voters. Entries marked `withheld` with no `voter_names` are left out rather than drawn as "Someone" |
 | Suspended accounts (v0.43.0, client-breaking) | Built | `QuiltSession`, `Suspended`, `API`, `Settings`, `StepUp` | `suspended_at` on `auth/me` holds the account apart (the app reads `auth/me` after every sign-in, because the sign-in answers don't carry it), and the quilt's tabs give way to one page: since when, an appeal to the stewards (`users/me/suspension`, `…/appeal`) with their reply, Download my data, Delete account, Sign out, the privacy policy and user agreement, and Switch quilt. A `403` with `"suspended": true` from anywhere asks `auth/me` again. Deleting while suspended names the patches only the stewards can hand on, and the Confirm sheet never offers to make recovery codes (refused while suspended); it offers to add a passkey where the app can use one. Coming back to the app reads the account again, so a lifted suspension lets the quilt back in |
 | Notification types from v0.43.0 | Built | `Notifications` | `proposal.revised`, `.outcome`, `.review_due`, `.sense_check`, `.sense_check_closed` and `admin.claim_verified` show the server's title and body, and a link to a proposal opens it here |
+| Changing how you sign in (v0.45.0, client-breaking) | Built | `StepUp`, `Settings`, `Passkeys` | Adding or removing a passkey, or making recovery codes, on a sign-in older than the quilt's fresh window (`fresh_signin_minutes`) opens the Confirm sheet with the web's reason, and Sign out as the second way through |
+| Muting a patch's events (v0.45.0) | Not yet | | `users/me/muted-patches`, `viewer_muted_events`. A mute made on the web already narrows the Events list here, because the server applies it |
+| Help requests and volunteering (v0.45.0) | Not yet | | `takes_volunteers`, `takes_requests` and the `help/*` routes. Off until a patch's admins turn it on |
 | Link addresses refused (v0.40.0, v0.41.0) | Built | `LinkAddress`, `PatchForm`, `Settings` | A patch's or profile's link with a scheme other than http or https is answered in the server's words before it is sent; the server adds `https://` to an address typed without one. Every other refusal is the server's sentence, sentence-cased |
 | Outcome notes (v0.43.0) | Not yet | | "What happens next" on a settled proposal (`outcomes`, `can_add_outcome`), and adding and striking one |
 | Several locations on a patch (v0.43.0) | Not yet | | `locations` on a node: the profile lists them and the map marks each. The app reads the first (`address`, `latitude`, `longitude`) as before |

@@ -158,6 +158,9 @@ enum Passkeys {
                 }
             }
         }
+        // Asked for a fresh proof and not given one: the quilt's own sentence
+        // says what would do (web v0.45.0).
+        if act == .enroll, StepUp.needsStepUp(error) { return SignInModel.sentence(error) }
         if let refusal = error as? APIError {
             if refusal.httpStatus == 429 { return "Too many attempts. Wait a couple of minutes, then try again." }
             if case .message = refusal, refusal.httpStatus != 400 { return SignInModel.sentence(error) }

@@ -174,6 +174,37 @@ final class AccountTests: XCTestCase {
         capture(app, "48 Security")
     }
 
+    /// A new set of recovery codes on an older sign-in asks for a proof first
+    /// (web v0.45.0), and is made once a code has given it.
+    func testNewRecoveryCodesOnAnOldSignInAskForAProof() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--preview", "--skip-intro", "--preview-old-session"]
+        app.launch()
+        openSampleQuilt(app)
+        signIn(app)
+
+        app.buttons["Account"].tap()
+        XCTAssertTrue(app.buttons["accountSettings"].waitForExistence(timeout: 10))
+        app.buttons["accountSettings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        app.buttons["settingsSecurity"].tap()
+        XCTAssertTrue(wait(app.staticTexts["recoveryCodesStatus"], label: "10 of 10 remaining"))
+        app.buttons["recoveryCodesGenerate"].tap()
+        let replace = app.buttons["Replace my codes"]
+        XCTAssertTrue(replace.waitForExistence(timeout: 5))
+        replace.tap()
+
+        let code = app.textFields["stepUpCode"]
+        XCTAssertTrue(code.waitForExistence(timeout: 10), "the Confirm sheet stands before the new set")
+        XCTAssertTrue(app.staticTexts["stepUpReason"].label.contains("15 minutes"))
+        XCTAssertTrue(app.buttons["stepUpSignOut"].exists, "a new sign-in is the other way through")
+        code.tap()
+        code.typeText("ABCD-EFGH-JKM2")
+        app.buttons["stepUpConfirm"].tap()
+        XCTAssertTrue(app.staticTexts["recoveryCodesShownOnce"].waitForExistence(timeout: 10), "confirmed, the set is made")
+        XCTAssertFalse(app.buttons["recoveryCodesSignOut"].exists, "Security does not ask for a sign-out")
+    }
+
     // MARK: Helpers
 
     private func openSampleQuilt(_ app: XCUIApplication) {
