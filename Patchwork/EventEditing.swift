@@ -25,7 +25,17 @@ enum EventEditing {
         /// The reader's own event on a patch nobody runs, without trust:
         /// saving puts it back in the queue for the quilt admins.
         case reReview
+        /// An admin of a co-hosting patch the owner gave the pen to (web ADR
+        /// 2026-10-19): everything but who can see it, who else hosts it,
+        /// and deleting it.
+        case coHost
+        /// A trusted contributor the patch's own admins named, editing what
+        /// they posted while it is public (web ADR 2026-12-07).
+        case granted
 
+        /// Whether the door leads straight to the event, rather than back
+        /// into review: what the cancelled mark asks for.
+        var marks: Bool { self == .direct || self == .coHost || self == .granted }
         /// The tier is a choice only through the direct door. Anybody else
         /// sending anything but `public` is refused, so it is not offered.
         var offersTier: Bool { self == .direct }
@@ -41,7 +51,8 @@ enum EventEditing {
     /// follows the server, because a button that only leads to a 403 is the
     /// thing the rule exists to avoid.
     static func door(isInstanceAdmin: Bool, standing: Standing?, isCreator: Bool, viewerTrusted: Bool,
-                     nodeStatus: String?, eventStatus: String?, imported: Bool) -> Door {
+                     nodeStatus: String?, eventStatus: String?, imported: Bool,
+                     visibility: String? = nil, coEdits: Bool = false) -> Door {
         // The source is authoritative (web ADR 031): an imported event is
         // changed in its own calendar, by everyone, admins included.
         if imported { return .none }
@@ -50,11 +61,13 @@ enum EventEditing {
         let unclaimed = nodeStatus == "unclaimed"
         if isInstanceAdmin { return .direct }
         if active && standing == .active(.admin) { return .direct }
-        guard isCreator else { return .none }
+        guard isCreator else { return coEdits ? .coHost : .none }
         // A member's reach stops at what they made, and only while they are
         // still a member: a creator who has left keeps Delete, not Edit.
         if active && standing == .active(.member) { return .direct }
         if unclaimed && viewerTrusted { return .direct }
+        if active && viewerTrusted && visibility == "public" { return .granted }
+        if coEdits { return .coHost }
         if eventStatus == "pending_review" { return .pending }
         if unclaimed { return .reReview }
         // A suggestion adopted onto an active patch belongs to the patch
@@ -77,10 +90,29 @@ enum EventEditing {
         return isCreator
     }
 
+    /// Who may change or end the rule behind a repeating event: whoever could
+    /// edit every one of its dates (`seriesEditable`). Narrower than editing
+    /// one date on purpose: the quilt's admin holding no role on a patch with
+    /// admins of its own edits a date, not the rule (web ADR 115).
+    static func mayEditSeries(isInstanceAdmin: Bool, standing: Standing?, isCreator: Bool, viewerTrusted: Bool,
+                              nodeStatus: String?, visibility: String?) -> Bool {
+        if nodeStatus == "unclaimed" { return isInstanceAdmin || (isCreator && viewerTrusted) }
+        if standing == .active(.admin) { return true }
+        return isCreator && (standing == .active(.member) || (viewerTrusted && visibility == "public"))
+    }
+
+    /// Who may detach an imported event from its feed: whoever manages the
+    /// patch's feeds.
+    static func managesFeeds(isInstanceAdmin: Bool, standing: Standing?) -> Bool {
+        isInstanceAdmin || standing == .active(.admin)
+    }
+
     /// The act's word, as the web words it: a suggestion still waiting is
-    /// withdrawn, and anything else is deleted. There is no "cancel" — the
-    /// quilt has no cancelled status, and a show that is off is deleted.
-    static func deleteLabel(pending: Bool) -> String { pending ? "Withdraw" : "Delete" }
+    /// withdrawn, and anything else is deleted. A night that is off is marked
+    /// cancelled instead, and stays (web ADR 2026-12-23).
+    static func deleteLabel(pending: Bool, ofSeries: Bool = false) -> String {
+        pending ? "Withdraw" : ofSeries ? "Delete this date" : "Delete"
+    }
 
     /// The confirmation's question. The web asks "Are you sure?"; a native
     /// dialog's title says what is about to happen instead.
@@ -131,13 +163,15 @@ struct EventChanges: Encodable, Equatable {
     /// shows the question, so nothing there can change.
     var aiUse: String?
     var imageAi: String?
+    /// Absent, `paid`, or cleared with `null`, like the end.
+    var admission: String??
 
     var isEmpty: Bool { self == EventChanges() }
 
     private enum CodingKeys: String, CodingKey {
         case title, description, location, startsAt = "starts_at", endsAt = "ends_at"
         case eventUrl = "event_url", imageUrl = "image_url", imageAlt = "image_alt", visibility
-        case aiUse = "ai_use", imageAi = "image_ai"
+        case aiUse = "ai_use", imageAi = "image_ai", admission
     }
 
     func encode(to encoder: Encoder) throws {
@@ -155,6 +189,9 @@ struct EventChanges: Encodable, Equatable {
         try container.encodeIfPresent(visibility, forKey: .visibility)
         try container.encodeIfPresent(aiUse, forKey: .aiUse)
         try container.encodeIfPresent(imageAi, forKey: .imageAi)
+        if let admission {
+            if let word = admission { try container.encode(word, forKey: .admission) } else { try container.encodeNil(forKey: .admission) }
+        }
     }
 }
 
@@ -179,6 +216,57 @@ extension EventDraft {
         // unrelated change never reads as answering anew.
         aiUse = AIUse(stored: event.aiUse)
         imageAI = AIUse(stored: event.imageAi)
+        paid = event.admission == "paid"
+        coHosts = CoHostRow.rows(event.links)
+    }
+
+    /// The form filled from a series: its template, at the first date's
+    /// times — or at one date's own, for a change that starts there.
+    init(series: EventSeries, startingAt date: PatchworkEvent?, coHosts rows: [CoHostRow]) {
+        let zone = series.zone
+        self.init(start: (date?.date ?? PatchworkEvent.parseDate(series.startsAt)) ?? EventPosting.defaultStart(zone: zone))
+        title = series.title
+        description = series.description ?? ""
+        location = series.location ?? ""
+        eventURL = series.eventUrl ?? ""
+        imageURL = series.imageUrl ?? ""
+        imageAlt = series.imageAlt ?? ""
+        if let end = (date.map(\.endsAt) ?? series.endsAt).flatMap(PatchworkEvent.parseDate) {
+            hasEnd = true
+            endsAt = end
+        }
+        tier = series.visibility.flatMap(EventTier.init(rawValue:)) ?? .public
+        aiUse = AIUse(stored: series.aiUse)
+        imageAI = AIUse(stored: series.imageAi)
+        paid = series.admission == "paid"
+        repeats = RepeatDraft(rule: series.repeat, zone: zone)
+        coHosts = rows
+    }
+
+    /// The whole of a series as the form now has it, or nil where the rule
+    /// was taken away. `from` is the local date the change starts at.
+    func seriesChanges(zone: TimeZone, ai: AIDisclosure, from: String?) -> SeriesChanges? {
+        guard let rule = repeats.rule(start: startsAt, zone: zone) else { return nil }
+        func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let image = storedImage
+        return SeriesChanges(
+            title: trimmed(title), description: trimmed(description), location: trimmed(location),
+            startsAt: EventPosting.instant(startsAt), endsAt: end.map(EventPosting.instant) ?? "",
+            eventUrl: trimmed(eventURL), imageUrl: image.url, imageAlt: image.alt, visibility: tier.rawValue,
+            admission: paid ? "paid" : nil, aiUse: ai.sent(aiUse), imageAi: hasImage ? ai.sent(imageAI) : nil,
+            repeat: rule, from: from)
+    }
+
+    /// Whether the days themselves moved, which takes the upcoming dates on
+    /// the old ones off the calendar. The time of day and the last date do
+    /// not count: changing either keeps every date still wanted.
+    func movesDays(from original: EventDraft, zone: TimeZone) -> Bool {
+        func days(_ draft: EventDraft) -> RepeatRule? {
+            var rule = draft.repeats.rule(start: draft.startsAt, zone: zone)
+            rule?.until = nil
+            return rule
+        }
+        return days(self) != days(original) || EventRepeat.key(startsAt, zone: zone) != EventRepeat.key(original.startsAt, zone: zone)
     }
 
     /// The image as it would be stored: a description goes with its picture,
@@ -210,6 +298,7 @@ extension EventDraft {
         // A cleared image takes its answer with it on the server, so only an
         // image still there has one worth sending.
         if hasImage { body.imageAi = aiAnswerChange(imageAI, from: original.imageAI) }
+        if paid != original.paid { body.admission = .some(paid ? "paid" : nil) }
         return body
     }
 

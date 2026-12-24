@@ -89,12 +89,17 @@ extension PatchworkEvent {
     /// the hour the patch means before its own read comes back.
     func inZone(_ zone: TimeZone) -> PatchworkEvent {
         guard (timezone ?? "").isEmpty else { return self }
-        return PatchworkEvent(
+        var copy = PatchworkEvent(
             id: id, title: title, description: description, location: location, startsAt: startsAt,
             endsAt: endsAt, timezone: zone.identifier, nodeName: nodeName, nodeSlug: nodeSlug, eventUrl: eventUrl,
             nodeId: nodeId, nodeStatus: nodeStatus, visibility: visibility, recurrence: recurrence,
             imageUrl: imageUrl, imageAlt: imageAlt, latitude: latitude, longitude: longitude, status: status,
-            sourceId: sourceId, links: links, mentions: mentions, createdBy: createdBy, viewerTrusted: viewerTrusted)
+            sourceId: sourceId, links: links, mentions: mentions, createdBy: createdBy, viewerTrusted: viewerTrusted,
+            aiUse: aiUse, imageAi: imageAi)
+        copy.cancelledAt = cancelledAt
+        copy.admission = admission
+        copy.coHosts = coHosts
+        return copy
     }
 }
 

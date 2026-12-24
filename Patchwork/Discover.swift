@@ -39,7 +39,8 @@ struct Discover: View {
             guard let items = (try? await session.api.events(limit: 100))?.items else { return }
             var soonest: [String: PatchworkEvent] = [:]
             for event in items {
-                guard let slug = event.nodeSlug else { continue }
+                // A night that is off is not the next thing happening.
+                guard let slug = event.nodeSlug, !event.cancelled else { continue }
                 if let current = soonest[slug], (current.date ?? .distantFuture) <= (event.date ?? .distantFuture) { continue }
                 soonest[slug] = event
             }

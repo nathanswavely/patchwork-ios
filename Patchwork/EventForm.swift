@@ -9,8 +9,8 @@ import SwiftUI
 //
 // The same form edits an event (web `/events/:id/edit`): filled from the
 // event, its patch stated rather than asked, its times on the event's own
-// clock, and only what changed sent back (see `EventEditing`). Event links,
-// the trust request, recurrence, the CSV upload, a map picker, a zone
+// clock, and only what changed sent back (see `EventEditing`). The trust
+// request, the CSV upload, a map picker, a zone
 // override and choosing or changing a patch from here are the website's.
 
 // MARK: - The door, read off what the app holds
@@ -51,8 +51,19 @@ extension QuiltSession {
             viewerTrusted: event.viewerTrusted == true,
             nodeStatus: event.nodeStatus,
             eventStatus: event.status,
-            imported: event.imported
+            imported: event.imported,
+            visibility: event.visibility,
+            coEdits: event.viewerCoEdits == true
         )
+    }
+
+    /// Whether the reader may change or end the rule this date follows.
+    func mayEditSeries(_ event: PatchworkEvent) -> Bool {
+        guard let me, event.seriesId != nil, !event.imported else { return false }
+        return EventEditing.mayEditSeries(
+            isInstanceAdmin: me.role == "admin", standing: event.nodeSlug.flatMap(standing(for:)),
+            isCreator: event.createdBy == me.id, viewerTrusted: event.viewerTrusted == true,
+            nodeStatus: event.nodeStatus, visibility: event.visibility)
     }
 
     func mayDelete(_ event: PatchworkEvent) -> Bool {
@@ -113,6 +124,8 @@ struct EventFormSheet: View {
         /// The event as the detail last read it, and the door an edit of it
         /// goes through.
         case edit(PatchworkEvent, EventEditing.Door)
+        /// Every date of a repeating event, or this one and the later ones.
+        case series(EventSeries, SeriesScope, PatchworkEvent)
     }
     let mode: Mode
     let unclaimed: Bool
@@ -123,6 +136,11 @@ struct EventFormSheet: View {
     /// opens once this sheet has gone. Edit: the event as the server now
     /// holds it, whichever door the edit went through.
     let onPosted: (PatchworkEvent) -> Void
+    private var onSeriesSaved: (EventSeries) -> Void = { _ in }
+    /// Whether the reader's trusted-contributor grant reaches the patch.
+    private var trusted = false
+    /// Whether the quilt lists the co-hosts of what is being edited.
+    private var coHostsKnown = true
     /// The event as it was opened, to send only what differs from it.
     private let original: EventDraft?
 
@@ -134,16 +152,20 @@ struct EventFormSheet: View {
     @State private var movedTo: URL?
     /// The server held it for review: the form is replaced by the web's card.
     @State private var submitted = false
+    /// Saved, but some co-host requests were refused: said on a card, since
+    /// the event itself is already on the calendar.
+    @State private var unfinished: String?
     /// Where to scroll when the quilt requires an AI answer not yet given.
     @State private var nudge = ScrollNudge()
 
-    init(patch: Patch, right: EventPosting.Right, unclaimed: Bool, zone: TimeZone, followersAllowed: Bool,
+    init(patch: Patch, right: EventPosting.Right, unclaimed: Bool, trusted: Bool = false, zone: TimeZone, followersAllowed: Bool,
          onPosted: @escaping (PatchworkEvent) -> Void) {
         mode = .new(patch, right)
         self.unclaimed = unclaimed
         self.zone = zone
         self.followersAllowed = followersAllowed
         self.onPosted = onPosted
+        self.trusted = trusted
         original = nil
         _draft = State(initialValue: EventDraft(start: EventPosting.defaultStart(zone: zone)))
     }
@@ -162,13 +184,70 @@ struct EventFormSheet: View {
         _draft = State(initialValue: filled)
     }
 
+    /// The form over a whole series, or over it from one date on.
+    init(series: EventSeries, scope: SeriesScope, date: PatchworkEvent, coHosts: [CoHostRow]?, followersAllowed: Bool,
+         onSaved: @escaping (EventSeries) -> Void) {
+        mode = .series(series, scope, date)
+        unclaimed = date.communitySubmitted
+        zone = series.zone
+        self.followersAllowed = followersAllowed
+        onPosted = { _ in }
+        onSeriesSaved = onSaved
+        coHostsKnown = coHosts != nil
+        let filled = EventDraft(series: series, startingAt: scope == .fromHere ? date : nil, coHosts: coHosts ?? [])
+        original = filled
+        _draft = State(initialValue: filled)
+    }
+
     private var editing: PatchworkEvent? { if case .edit(let event, _) = mode { return event } else { return nil } }
     private var direct: Bool {
         switch mode {
         case .new(_, let right): return right == .direct
         case .edit(_, let door): return door.offersTier
+        case .series: return true
         }
     }
+    private var isInstanceAdmin: Bool { session.me?.role == "admin" }
+    /// Who can see it is a choice only for somebody posting to their own
+    /// patch; on the patch's grant alone an event is public.
+    private var choosesTier: Bool {
+        guard direct, case .new(let patch, _) = mode else { return direct }
+        return !EventPosting.onGrant(isInstanceAdmin: isInstanceAdmin, viewerTrusted: trusted, isUnclaimed: unclaimed,
+                                     standing: session.standing(for: patch.slug))
+    }
+    private var repeating: Bool { if case .series = mode { return true } else { return false } }
+    /// Asked once, when the event is made; after that the rule has its own
+    /// edit, reached from any of its dates.
+    private var offersRepeat: Bool {
+        switch mode {
+        case .new(let patch, _):
+            return direct && EventPosting.mayRepeat(isInstanceAdmin: isInstanceAdmin, viewerTrusted: trusted,
+                                                    isUnclaimed: unclaimed, standing: session.standing(for: patch.slug))
+        case .edit: return false
+        case .series: return true
+        }
+    }
+    private var rule: RepeatRule? { offersRepeat ? draft.repeats.rule(start: draft.startsAt, zone: zone) : nil }
+    private var hostSlug: String? {
+        switch mode {
+        case .new(let patch, _): return patch.slug
+        case .edit(let event, _), .series(_, _, let event): return event.nodeSlug
+        }
+    }
+    /// Co-hosts are chosen by whoever speaks for the patch that holds the
+    /// event, on one that publishes. A co-host editing somebody else's
+    /// event chooses nobody.
+    private var choosesCoHosts: Bool {
+        guard direct, coHostsKnown else { return false }
+        if case .edit(let event, _) = mode, event.status != "active" { return false }
+        return session.speaks(for: hostSlug, unclaimed: unclaimed, trusted: trusted || editing?.viewerTrusted == true)
+    }
+    /// Co-hosting is for public events, so anything narrower asks for nothing.
+    private var coHostRequests: [EventHosts.Request] {
+        guard choosesCoHosts, draft.tier == .public else { return [] }
+        return EventHosts.requests(from: original?.coHosts ?? [], to: draft.coHosts)
+    }
+    private var finished: Bool { submitted || unfinished != nil }
     /// The web keeps "Followers" on screen for an event that already says
     /// it, whatever the patch's switch says now: the switch is read, never
     /// written, so the row's own value stays choosable.
@@ -184,7 +263,7 @@ struct EventFormSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        if submitted { reviewCard } else { form }
+                        if submitted { reviewCard } else if let unfinished { unfinishedCard(unfinished) } else { form }
                     }
                     .padding(20)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,7 +275,7 @@ struct EventFormSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
-                if !submitted {
+                if !finished {
                     ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(busy) }
                 }
             }
@@ -209,6 +288,9 @@ struct EventFormSheet: View {
         // A cleared image takes its answer with it, as the server drops it:
         // a label left standing on a picture that is gone labels nothing.
         .onChange(of: draft.hasImage) { _, has in if !has { draft.imageAI = nil } }
+        // Leaving public drops the co-hosts picked for a public event, so they
+        // are neither sent for a narrower one nor brought back unasked.
+        .onChange(of: draft.tier) { _, tier in if tier != .public { draft.coHosts = original?.coHosts ?? [] } }
         // Signed out from under the form — a 401 — there is nobody left to
         // post as, so the form goes the way Settings goes.
         .onChange(of: session.me == nil) { _, gone in if gone { dismiss() } }
@@ -252,7 +334,8 @@ struct EventFormSheet: View {
         // Only for somebody posting to their own patch: a suggestion is
         // public whatever it asks for, so a choice it cannot keep is not
         // offered at all.
-        if direct { tierField }
+        if choosesTier { tierField }
+        if choosesCoHosts { coHostField }
         field("Location") {
             TextField("Where is this happening?", text: $draft.location)
                 .textContentType(.fullStreetAddress)
@@ -265,6 +348,13 @@ struct EventFormSheet: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .fieldStyle()
                 .accessibilityIdentifier("eventURL")
+        }
+        // Unticked is unsaid, never "free", so the box asks one thing only.
+        if editing?.imported != true {
+            Toggle(isOn: $draft.paid) { Text("Paid event").font(Font.pw.body) }
+                .tint(Color.pwAccent)
+                .fieldStyle()
+                .accessibilityIdentifier("eventPaid")
         }
         field("Image address", hint: "Link a flyer or photo you already have online. Patchwork points at it and never keeps a copy.") {
             TextField(text: $draft.imageURL, prompt: Text(verbatim: "https://…")) { Text("Image address") }
@@ -291,6 +381,13 @@ struct EventFormSheet: View {
             }
         }
         timeFields
+        if offersRepeat { RepeatFields(draft: $draft.repeats, start: draft.startsAt, zone: zone, mustRepeat: repeating).environment(\.timeZone, zone) }
+        if repeating, let original, draft.movesDays(from: original, zone: zone) {
+            Text("This changes which days the event falls on. Upcoming dates on the old days will be removed and new ones added, so links to the old dates will stop working.")
+                .font(Font.pw.footnote).foregroundStyle(Color.pwText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("eventMovesDays")
+        }
         if ai.asks {
             field(AIUseQuestion.title, required: ai == .required) {
                 AIUseQuestion(mode: ai, answer: $draft.aiUse)
@@ -333,6 +430,17 @@ struct EventFormSheet: View {
                         .accessibilityIdentifier("eventTierCeiling")
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var coHostField: some View {
+        let everyDate = repeating || rule != nil
+        if draft.tier == .public {
+            field("Co-hosts", hint: CoHostsField.hint(everyDate: everyDate)) {
+                CoHostsField(rows: $draft.coHosts, hostSlug: hostSlug, everyDate: everyDate)
+            }
+        } else {
+            Text("Co-hosts are for public events.").font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
         }
     }
 
@@ -410,15 +518,28 @@ struct EventFormSheet: View {
         .cardSurface()
     }
 
+    private func unfinishedCard(_ line: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Event saved", systemImage: "checkmark.circle")
+                .font(Font.pw.title3).foregroundStyle(Color.pwText)
+                .accessibilityAddTraits(.isHeader)
+            Text(line)
+                .font(Font.pw.body).foregroundStyle(Color.pwText)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("eventCoHostsUnfinished")
+        }
+        .cardSurface()
+    }
+
     // MARK: The act
 
     private var foot: some View {
         Button {
-            if submitted { dismiss() } else { submit() }
+            if finished { dismiss() } else { submit() }
         } label: {
             Group {
                 if busy { ProgressView().tint(Color.pwOnAccent) }
-                else { Text(submitted ? "Done" : actLabel).font(Font.pw.headline) }
+                else { Text(finished ? "Done" : actLabel).font(Font.pw.headline) }
             }
             .frame(maxWidth: .infinity, minHeight: 28)
             // The app's root sets ink on everything; a filled control's
@@ -430,7 +551,7 @@ struct EventFormSheet: View {
         .tint(Color.pwAccent)
         .controlSize(.large)
         .disabled(!footEnabled)
-        .accessibilityIdentifier(submitted ? "eventSubmittedDone" : "eventFormSubmit")
+        .accessibilityIdentifier(finished ? "eventSubmittedDone" : "eventFormSubmit")
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.bar)
@@ -438,14 +559,20 @@ struct EventFormSheet: View {
 
     /// An edit waits for something to have changed, the way a system
     /// Save does: sending nothing is a 400 ("no valid fields to update").
-    private var footEnabled: Bool { !busy && (submitted || (draft.ready && changes?.isEmpty != true)) }
+    private var footEnabled: Bool { !busy && (finished || (draft.ready && changed)) }
+    private var changed: Bool {
+        guard let original else { return true }
+        return repeating ? draft != original : changes?.isEmpty != true || !coHostRequests.isEmpty
+    }
 
     // MARK: The words, by mode
 
     private var heading: String {
         switch mode {
         case .new: return direct ? "New event" : "Suggest an event"
-        case .edit: return "Edit event"
+        case .edit(let event, _): return event.seriesId == nil ? "Edit event" : "Edit this date"
+        case .series(_, .all, _): return "Edit every date"
+        case .series(_, .fromHere, _): return "Edit this date and later ones"
         }
     }
     private var sentence: String {
@@ -454,7 +581,14 @@ struct EventFormSheet: View {
             return direct
                 ? "Add an event for \(patch.name). It appears as soon as you save it."
                 : "Suggest an event for \(patch.name). It will be reviewed before it appears."
-        case .edit(_, let door):
+        case .series(_, .all, _):
+            return "Changes here apply to every upcoming date of this repeating event. Dates that already happened, and any date that was edited on its own, stay as they are."
+        case .series(_, .fromHere, _):
+            return "Changes here apply from this date on. Earlier dates, and any date that was edited on its own, stay as they are."
+        case .edit(let event, let door):
+            if event.seriesId != nil {
+                return "This is one date of a repeating event. Saving here changes this date only, and it will no longer change with the others."
+            }
             // The web says nothing until the card; this says it before the
             // form is touched, the way the posting door does.
             return door == .reReview
@@ -466,6 +600,8 @@ struct EventFormSheet: View {
         switch mode {
         case .new: return direct ? "Create event" : "Suggest event"
         case .edit: return "Save changes"
+        case .series(_, .all, _): return "Save every date"
+        case .series(_, .fromHere, _): return "Save this and later dates"
         }
     }
 
@@ -474,17 +610,19 @@ struct EventFormSheet: View {
         failure = nil
         movedTo = nil
         if let editing, let changes { return save(editing, changes) }
+        if case .series(let series, let scope, let date) = mode { return save(series, scope, date) }
         guard case .new(let patch, _) = mode else { return }
-        if let problem = draft.problem(ai: ai) {
+        if let problem = draft.problem(ai: ai) ?? (rule == nil ? nil : draft.repeats.problem(start: draft.startsAt, zone: zone)) {
             failure = EventPosting.sentenceCased(problem)
             if problem == AIDisclosure.missingLine { nudge.to(draft.unansweredAI) }
             return
         }
         busy = true
+        let rule = self.rule, requests = coHostRequests
         Task {
             defer { busy = false }
             do {
-                let event = try await session.api.createEvent(draft.body(nodeId: patch.id, direct: direct, ai: ai))
+                let event = try await session.api.createEvent(draft.body(nodeId: patch.id, direct: direct, ai: ai, rule: rule))
                 // The server's answer decides the ending, not the door's
                 // prediction: a grant or a membership can change between
                 // the two, and the card must never promise a review that
@@ -492,8 +630,12 @@ struct EventFormSheet: View {
                 if event.awaitingReview {
                     withAnimation { submitted = true }
                 } else {
+                    // A repeating event's co-hosts are asked once, for
+                    // every date (web ADR 2026-12-22).
+                    let home = event.seriesId.map(LinkHome.series) ?? .event(event.id)
+                    let failed = await session.api.applyCoHosts(home, requests)
                     onPosted(event)
-                    dismiss()
+                    finish(failed)
                 }
             } catch APIError.unauthenticated {
                 session.signedOut()
@@ -517,15 +659,19 @@ struct EventFormSheet: View {
             return
         }
         busy = true
+        let requests = coHostRequests
         Task {
             defer { busy = false }
             do {
-                let updated = try await session.api.updateEvent(id: event.id, changes)
-                onPosted(updated)
+                // Only the co-hosts changed: there is nothing to patch.
+                let updated = changes.isEmpty ? event : try await session.api.updateEvent(id: event.id, changes)
                 if updated.awaitingReview {
+                    onPosted(updated)
                     withAnimation { submitted = true }
                 } else {
-                    dismiss()
+                    let failed = await session.api.applyCoHosts(.event(event.id), requests)
+                    onPosted(updated)
+                    finish(failed)
                 }
             } catch APIError.unauthenticated {
                 session.signedOut()
@@ -533,5 +679,38 @@ struct EventFormSheet: View {
                 failure = EventPosting.sentenceCased(ProposalDetailView.sentence(error, fallback: "Failed to update event"))
             }
         }
+    }
+
+    /// `PATCH event-series/{id}`, stated in full. A change from one date on
+    /// is answered with a new series, holding the same co-hosts.
+    private func save(_ series: EventSeries, _ scope: SeriesScope, _ date: PatchworkEvent) {
+        let from = scope == .fromHere ? date.date.map { EventRepeat.key($0, zone: zone) } : nil
+        guard let changes = draft.seriesChanges(zone: zone, ai: ai, from: from) else { return }
+        if let problem = draft.problem(ai: ai) ?? draft.repeats.problem(start: draft.startsAt, zone: zone) {
+            failure = EventPosting.sentenceCased(problem)
+            if problem == AIDisclosure.missingLine { nudge.to(draft.unansweredAI) }
+            return
+        }
+        busy = true
+        let requests = coHostRequests
+        Task {
+            defer { busy = false }
+            do {
+                let saved = try await session.api.updateEventSeries(id: series.id, changes)
+                let failed = await session.api.applyCoHosts(.series(saved.id), requests)
+                onSeriesSaved(saved)
+                finish(failed)
+            } catch APIError.unauthenticated {
+                session.signedOut()
+            } catch {
+                failure = EventPosting.sentenceCased(ProposalDetailView.sentence(error, fallback: "Failed to update event"))
+            }
+        }
+    }
+
+    /// The form leaves, unless a co-host request was refused: that is said
+    /// first, because nothing behind this sheet would say it.
+    private func finish(_ failed: [String]) {
+        if failed.isEmpty { dismiss() } else { withAnimation { unfinished = EventHosts.failureLine(failed) } }
     }
 }

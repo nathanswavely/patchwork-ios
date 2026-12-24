@@ -337,7 +337,30 @@ struct PatchworkEvent: Decodable, Identifiable, Hashable {
     /// `generated`, or nil for unanswered). Only `generated` is shown.
     var aiUse: String? = nil
     var imageAi: String? = nil
+    /// When the event was called off, or nil while it is on (web ADR
+    /// 2026-12-23). The row stays in every list and says so. `$cancelledAt`
+    /// is whether the quilt said either way: one too old to know the mark
+    /// sends no key, and is offered no control for it.
+    @Stated var cancelledAt: String? = nil
+    /// `paid`, or nil for unsaid — which never means free (web ADR
+    /// 2026-12-09), so nothing here may read it that way.
+    var admission: String? = nil
+    /// The reader's own mark, and — for the event's hosts only — how many
+    /// people have made one. Never a name (web ADR 2026-12-08).
+    var viewerGoing: Bool? = nil
+    var goingCount: Int? = nil
+    /// The series a date still follows and its rule, on the detail; a list
+    /// row carries only how often (web ADRs 2026-12-04 and 2026-12-09).
+    var seriesId: String? = nil
+    var `repeat`: RepeatRule? = nil
+    var repeats: EventRepeats? = nil
+    /// The confirmed co-hosts as a list row names them.
+    var coHosts: [EventCoHost]? = nil
+    /// Whether the reader edits this event because the patch that holds it
+    /// gave their co-hosting patch the pen (web ADR 2026-10-19).
+    var viewerCoEdits: Bool? = nil
 
+    var cancelled: Bool { cancelledAt?.isEmpty == false }
     var date: Date? { Self.parseDate(startsAt) }
     var endDate: Date? { endsAt.flatMap(Self.parseDate) }
     static func parseDate(_ value: String) -> Date? {
@@ -435,6 +458,30 @@ struct PatchworkEvent: Decodable, Identifiable, Hashable {
     }
 }
 
+/// An optional field that remembers whether the server sent its key at all.
+/// `null` and absent decode alike everywhere else; here absent means the
+/// quilt runs a build from before the field existed.
+@propertyWrapper
+struct Stated<Value: Decodable & Hashable>: Decodable, Hashable {
+    var wrappedValue: Value?
+    private(set) var projectedValue = false
+    init(wrappedValue: Value?) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        wrappedValue = container.decodeNil() ? nil : try container.decode(Value.self)
+        projectedValue = true
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// What a synthesized `init(from:)` calls for a `@Stated` field, so an
+    /// absent key is an unstated nil rather than an error.
+    func decode<Value>(_ type: Stated<Value>.Type, forKey key: Key) throws -> Stated<Value> {
+        guard contains(key) else { return Stated(wrappedValue: nil) }
+        return try Stated(from: superDecoder(forKey: key))
+    }
+}
+
 /// A patch's presence on another patch's event, once both sides agreed.
 struct EventLink: Decodable, Identifiable, Hashable {
     let id: String
@@ -443,6 +490,17 @@ struct EventLink: Decodable, Identifiable, Hashable {
     let nodeSlug: String?
     let nodeStatus: String?
     let status: String?
+    /// Which side asked: `owner` or `linked`. The other side confirms.
+    var initiatedBy: String? = nil
+    /// Stated only to the two sides of the link.
+    var canEdit: Bool? = nil
+    var name: String { nodeName ?? nodeSlug ?? "A patch" }
+}
+
+/// A co-host as a list row carries it: a name and where it goes.
+struct EventCoHost: Decodable, Hashable {
+    let name: String
+    let slug: String
 }
 
 /// A display-only doorway to a patch on another quilt.
@@ -1164,6 +1222,8 @@ enum AtprotoHandle {
 
 /// The person the session cookie names (`auth/me`, and the answer to both
 /// sign-in posts). `email` is served only to the account that owns it.
+struct TrustedPatch: Decodable, Hashable { let slug: String; let name: String? }
+
 struct User: Decodable, Hashable, Identifiable {
     let id: String
     let username: String
@@ -1191,6 +1251,8 @@ struct User: Decodable, Hashable, Identifiable {
     /// suggestion from somebody holding it joins the quilt at once rather
     /// than waiting for an admin.
     var trustedContributor: Bool? = nil
+    /// The unclaimed patches a per-patch grant reaches.
+    var trustedPatches: [TrustedPatch]? = nil
     /// Set while the account is suspended (web v0.43.0). `auth/me` carries
     /// it; the sign-in answers do not, which is why a sign-in reads
     /// `auth/me` before it believes anything.

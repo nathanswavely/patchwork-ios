@@ -31,7 +31,9 @@ struct CalendarDraft: Equatable {
         guard let start = event.date else { return nil }
         // An end before its own start is a feed's mistake, not a duration.
         let stated = event.endDate.flatMap { $0 > start ? $0 : nil }
-        self.title = event.title
+        // As the quilt's own feeds say it: a calendar shows a title and
+        // little else.
+        self.title = event.cancelled ? "Cancelled: \(event.title)" : event.title
         self.start = start
         self.end = stated ?? start.addingTimeInterval(Self.assumedLength)
         self.location = event.location?.isEmpty == false ? event.location : nil

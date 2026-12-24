@@ -57,10 +57,11 @@ enum PreviewData {
         "description":"Bring something you’re working on, or try something new. There will be fabric, paper, and a pot of coffee. Everyone is welcome; no experience needed.",\
         "location":"12 Example Street","latitude":40.0379,"longitude":-76.3055,\
         "starts_at":"\(instant(daysFromToday: 0, hour: tonightHour))","ends_at":"\(instant(daysFromToday: 0, hour: tonightHour + 3))",\
-        "timezone":"America/New_York","recurrence":"weekly","visibility":"public","status":"active",\
+        "timezone":"America/New_York","recurrence":"weekly","repeats":{"freq":"weekly","interval":1},"visibility":"public","status":"active",\
         "image_url":"https://quilt.example.org/flyers/open-studio.jpg","image_alt":"A hand-lettered flyer for open studio night",\
         "event_url":"https://quilt.example.org/whats-on/open-studio",\
         "node_name":"Common Thread Studio","node_slug":"common-thread","node_status":"active",\
+        "co_hosts":[{"name":"The Listening Room","slug":"listening-room"}],\
         "links":[{"id":"link-1","node_id":"demo-patch-2","node_name":"The Listening Room","node_slug":"listening-room","node_status":"active","status":"confirmed"},\
         {"id":"link-2","node_id":"extra-0","node_name":"Community Garden","node_slug":"extra-0","node_status":"active","status":"pending"}],\
         "mentions":[{"id":"mention-1","host":"neighbor.example.org","slug":"paper-mill","name":"The Paper Mill"}]}
@@ -70,7 +71,7 @@ enum PreviewData {
         "description":"Bring the thing with the hole in it.","location":"12 Example Street",\
         "starts_at":"\(instant(daysFromToday: 2))","ends_at":"\(instant(daysFromToday: 2, hour: 20))",\
         "timezone":"America/New_York","recurrence":"","visibility":"followers","status":"active",\
-        "image_url":"","image_alt":"","event_url":"",\
+        "image_url":"","image_alt":"","event_url":"","cancelled_at":"2026-01-02T12:00:00Z",\
         "node_name":"Common Thread Studio","node_slug":"common-thread","node_status":"active"}
         """
         let later = """
@@ -81,7 +82,7 @@ enum PreviewData {
         "node_name":"The Listening Room","node_slug":"listening-room","node_status":"unclaimed"}
         """
         let mine = """
-        {"id":"demo-event-mine","node_id":"extra-6","created_by":"demo-user","title":"Toaster triage",\
+        {"id":"demo-event-mine","node_id":"extra-6","created_by":"demo-user","title":"Toaster triage","admission":"paid",\
         "description":"Bring the toaster. We will look at it together.","location":"Repair Cafe back room",\
         "starts_at":"\(instant(daysFromToday: 4))","ends_at":"\(instant(daysFromToday: 4, hour: 20))",\
         "timezone":"America/New_York","recurrence":"monthly","visibility":"public","status":"active",\
@@ -130,14 +131,130 @@ enum PreviewData {
 
     /// An event's JSON with an edit laid over it. A null or empty zone, and
     /// a null end, are the server's clears: the key goes.
+    /// On the way out every event states its cancelled mark either way, as a
+    /// quilt that knows the mark does, and a signed-in reader's own going.
     private static func edited(_ json: String, _ edits: [String: Any]?) -> String {
-        guard let edits, !edits.isEmpty,
-              var object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return json }
-        for (key, value) in edits {
+        guard var object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return json }
+        for (key, value) in edits ?? [:] {
             if value is NSNull || (key == "timezone" && (value as? String)?.isEmpty == true) { object[key] = nil }
             else { object[key] = value }
         }
+        if object["cancelled_at"] == nil { object["cancelled_at"] = NSNull() }
+        if signedIn, let id = object["id"] as? String { object["viewer_going"] = goingTo.contains(id) }
         return serialize(object)
+    }
+    /// The events the sample reader has said they are going to.
+    private static var goingTo = Set<String>()
+    /// The patches whose events they muted, newest first.
+    private static var mutedEvents: [String] = []
+    private static func mutedJSON() throws -> String {
+        guard signedIn else { throw APIError.unauthenticated }
+        let items: [[String: Any]] = mutedEvents.compactMap { id in
+            postingFacts(id).map { ["node_id": id, "slug": $0.slug, "name": $0.name, "muted_at": "2026-01-02T12:00:00Z"] }
+        }
+        return serialize(["items": items])
+    }
+    /// `events/{id}/going` and `users/me/muted-patches/{id}`: the reader's
+    /// own marks, told to nobody.
+    private static func markWrite(_ method: String, _ path: String) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        if method == "POST", parts.count == 3, parts[0] == "events", parts[2] == "detach" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard everyEvent.contains(where: { $0.id == parts[1] }) else { throw APIError.message("event not found", status: 404) }
+            eventEdits[parts[1], default: [:]]["source_id"] = NSNull()
+            return #"{"status":"detached"}"#
+        }
+        guard method == "PUT" || method == "DELETE" else { return nil }
+        if parts.count == 3, parts[0] == "events", parts[2] == "going" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard events.contains(where: { $0.id == parts[1] }) else { throw APIError.message("event not found", status: 404) }
+            if method == "PUT" { goingTo.insert(parts[1]) } else { goingTo.remove(parts[1]) }
+            return #"{"status":"ok"}"#
+        }
+        if parts.count == 4, Array(parts[0..<3]) == ["users", "me", "muted-patches"] {
+            guard signedIn else { throw APIError.unauthenticated }
+            mutedEvents.removeAll { $0 == parts[3] }
+            guard method == "PUT" else { return #"{"status":"unmuted"}"# }
+            guard postingFacts(parts[3]) != nil else { throw APIError.message("patch not found", status: 404) }
+            mutedEvents.insert(parts[3], at: 0)
+            return #"{"status":"muted"}"#
+        }
+        return nil
+    }
+
+    // MARK: Repeating events and co-hosts
+
+    /// The one date a series made here has on the fixtures' calendar. The
+    /// server's 404 for a stranger is the same one a missing series gets.
+    private static func seriesDate(_ id: String) throws -> [String: Any] {
+        for entry in everyEvent {
+            guard let event = (try? JSONSerialization.jsonObject(with: Data(entry.json.utf8))) as? [String: Any],
+                  event["series_id"] as? String == id else { continue }
+            let standing = role((event["node_slug"] as? String) ?? "")
+            if signedIn, standing == "admin" || standing == "member" { return event }
+        }
+        throw APIError.message("event series not found", status: 404)
+    }
+    private static func seriesJSON(_ date: [String: Any]) -> String {
+        var series = date
+        series["next_event_id"] = date["id"]
+        series["id"] = date["series_id"]
+        for key in ["series_id", "repeats", "node_name", "node_slug", "node_status", "links", "co_hosts"] { series[key] = nil }
+        return serialize(series)
+    }
+    /// `PATCH` and `DELETE event-series/{id}`.
+    private static func seriesWrite(_ method: String, _ path: String, fields: [String: Any]) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 2, parts[0] == "event-series", method == "PATCH" || method == "DELETE" else { return nil }
+        guard signedIn else { throw APIError.unauthenticated }
+        let date = try seriesDate(parts[1])
+        guard let id = date["id"] as? String else { return nil }
+        if method == "DELETE" {
+            deletedEvents.insert(id)
+            return #"{"removed":1}"#
+        }
+        var edits = eventEdits[id] ?? [:]
+        for (key, value) in fields where key != "from" { edits[key] = value }
+        eventEdits[id] = edits
+        return seriesJSON(try seriesDate(parts[1]))
+    }
+    /// `events/{id}/links`: the two-consent handshake, asked, answered,
+    /// ended, and the edit right the owner's side gives.
+    private static func linkWrite(_ method: String, _ path: String, fields: [String: Any]) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count >= 3, parts[0] == "events", parts[2] == "links" else { return nil }
+        guard signedIn else { throw APIError.unauthenticated }
+        guard let found = everyEvent.first(where: { $0.id == parts[1] }),
+              let event = (try? JSONSerialization.jsonObject(with: Data(found.json.utf8))) as? [String: Any] else {
+            throw APIError.message("event not found", status: 404)
+        }
+        var links = (event["links"] as? [[String: Any]]) ?? []
+        if parts.count == 3, method == "POST" {
+            let target = (fields["target"] as? String) ?? ""
+            let id = target == "common-thread" ? "demo-patch" : target == "listening-room" ? "demo-patch-2" : target
+            guard let facts = postingFacts(id) else { throw APIError.message("patch not found", status: 404) }
+            guard !links.contains(where: { $0["node_id"] as? String == id }) else {
+                throw APIError.message("a link with this patch already exists", status: 409)
+            }
+            links.append(["id": "link-\(id)", "node_id": id, "node_name": facts.name, "node_slug": facts.slug,
+                          "node_status": facts.unclaimed ? "unclaimed" : "active", "status": "pending",
+                          "initiated_by": "owner", "can_edit": (fields["can_edit"] as? Bool) ?? false])
+        } else {
+            guard parts.count >= 4, let at = links.firstIndex(where: { $0["node_id"] as? String == parts[3] }) else {
+                throw APIError.message("link not found", status: 404)
+            }
+            if parts.count == 5, parts[4] == "confirm", method == "POST" { links[at]["status"] = "confirmed" }
+            else if method == "DELETE" { links.remove(at: at) }
+            else if method == "PATCH" { links[at]["can_edit"] = (fields["can_edit"] as? Bool) ?? false }
+            else { return nil }
+        }
+        var edits = eventEdits[parts[1]] ?? [:]
+        edits["links"] = links
+        edits["co_hosts"] = links.filter { $0["status"] as? String == "confirmed" }.map {
+            ["name": $0["node_name"] ?? "", "slug": $0["node_slug"] ?? ""]
+        }
+        eventEdits[parts[1]] = edits
+        return #"{"status":"ok"}"#
     }
     private static let extraMovedTo = "https://neighbor.example.org/patches/pottery-circle"
 
@@ -201,6 +318,9 @@ enum PreviewData {
         let mine = value("scope") == "my" ? heldNodeIds : nil
         let items = events.map(\.json).filter { json in
             if !slug.isEmpty && !json.contains("\"node_slug\":\"\(slug)\"") { return false }
+            // A mute is read by the whole-quilt list and nothing else.
+            if slug.isEmpty && mine == nil && signedIn
+                && mutedEvents.contains(where: { json.contains("\"node_id\":\"\($0)\"") }) { return false }
             if let mine, !mine.contains(where: { json.contains("\"node_id\":\"\($0)\"") }) { return false }
             let startsAt = startsAt(json)
             if startsAt.isEmpty { return true }
@@ -351,6 +471,8 @@ enum PreviewData {
 
     static func signOut() {
         signedIn = false
+        goingTo = []
+        mutedEvents = []
         account = sampleAccount
         appeal = freshAppeal
         accountReads = 0
@@ -1413,6 +1535,16 @@ enum PreviewData {
         ]
         if !text("ai_use").isEmpty { event["ai_use"] = text("ai_use") }
         if !text("image_ai").isEmpty && !text("image_url").isEmpty { event["image_ai"] = text("image_ai") }
+        if !text("admission").isEmpty { event["admission"] = text("admission") }
+        // The fixtures hold one date of a series: enough to read its rule.
+        if let rule = fields["repeat"] as? [String: Any] {
+            guard direct else {
+                throw APIError.message("a suggested event is one date. A repeating event is made by the patch's own members and admins", status: 400)
+            }
+            event["series_id"] = "series-\(id)"
+            event["repeat"] = rule
+            event["repeats"] = ["freq": (rule["freq"] as? String) == "weekly" ? "weekly" : "monthly", "interval": rule["interval"] ?? 1]
+        }
         if let ends = fields["ends_at"] as? String { event["ends_at"] = ends }
         // The 201 is the bare event; the list and `events/{id}` add the
         // patch's name, slug and status beside it.
@@ -1490,11 +1622,15 @@ enum PreviewData {
             throw APIError.message(problem, status: 400)
         }
         let allowed = ["title", "description", "location", "latitude", "longitude", "starts_at", "ends_at", "timezone",
-                       "recurrence", "visibility", "image_url", "image_alt", "event_url", "ai_use", "image_ai"]
+                       "recurrence", "visibility", "image_url", "image_alt", "event_url", "ai_use", "image_ai", "admission"]
         for field in ["ai_use", "image_ai"] where fields[field] is String { try aiRefusal(fields, field) }
         var edits = eventEdits[id] ?? [:]
         let sent = allowed.filter { fields.keys.contains($0) }
-        guard !sent.isEmpty else { throw APIError.message("no valid fields to update", status: 400) }
+        if let cancelled = fields["cancelled"] as? Bool {
+            guard direct else { throw APIError.message("only the event's hosts can mark it cancelled", status: 403) }
+            edits["cancelled_at"] = cancelled ? "2026-01-02T12:00:00Z" as Any : NSNull()
+        }
+        guard !sent.isEmpty || fields["cancelled"] != nil else { throw APIError.message("no valid fields to update", status: 400) }
         for key in sent { edits[key] = key == "event_url" ? text(key).trimmingCharacters(in: .whitespaces) : fields[key] }
         if reReview { edits["status"] = "pending_review" }
         eventEdits[id] = edits
@@ -3974,6 +4110,9 @@ enum PreviewData {
         if let answer = try eventWrite(method, path, fields: fields) { return answer }
         if let answer = try peopleWrite(method, path, fields: fields) { return answer }
         if let answer = try blockWrite(method, path) { return answer }
+        if let answer = try markWrite(method, path) { return answer }
+        if let answer = try seriesWrite(method, path, fields: fields) { return answer }
+        if let answer = try linkWrite(method, path, fields: fields) { return answer }
         if let answer = try notificationWrite(method, path) { return answer }
         if let answer = try governanceWrite(method, path, fields: fields) { return answer }
         if let answer = try noticeboardWrite(method, path, fields: fields) { return answer }
@@ -4163,6 +4302,7 @@ enum PreviewData {
             json = gazetteer(query)
         case "tags": json = #"[{"name":"craft","motif":"scissors","node_count":3},{"name":"music","motif":"musicNotes","node_count":6},{"name":"venue","motif":"buildings","node_count":1},{"name":"community","node_count":6},{"name":"archive","node_count":0}]"#
         case "events": json = eventsPage(query)
+        case "users/me/muted-patches": json = try mutedJSON()
         case "nodes/common-thread/members": json = members
         case "nodes/listening-room/members": json = withheldMembers
         case "nodes/listening-room/governance": json = #"{"items":[],"published_only":true}"#
@@ -4178,6 +4318,11 @@ enum PreviewData {
         case "nodes/listening-room/governance/record": json = #"{"items":[],"public_governance_record":"everyone"}"#
         default:
             if let event = events.first(where: { "events/\($0.id)" == path }) { json = event.json }
+            else if path.hasPrefix("event-series/") {
+                let parts = path.split(separator: "/").map(String.init)
+                if parts.count == 3, parts[2] == "links" { json = #"{"links":[]}"# }
+                else { json = seriesJSON(try seriesDate(parts.count == 2 ? parts[1] : "")) }
+            }
             // A pending suggestion is readable by its submitter and nobody
             // else, and it is on no list (the server's `GetEvent` rule).
             else if let event = everyEvent.first(where: { "events/\($0.id)" == path }), signedIn { json = event.json }

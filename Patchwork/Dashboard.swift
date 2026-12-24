@@ -232,8 +232,9 @@ struct Dashboard: View {
                     NavigationLink { EventDetail(quilt: session.quilt, initial: event) } label: {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(event.shortDateLabel).font(Font.pw.captionSemibold).foregroundStyle(Color.pwTextMuted)
-                            Text(event.title).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
+                            Text(event.title).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText).calledOff(event.cancelled)
                                 .fixedSize(horizontal: false, vertical: true)
+                            if event.cancelled { CancelledPill() }
                             if let name = event.nodeName, !name.isEmpty {
                                 Text(name).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
                             }

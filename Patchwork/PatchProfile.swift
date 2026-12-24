@@ -99,7 +99,7 @@ struct PatchSheet: View {
         }
         .sheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
             if case .form(let right) = eventDoor {
-                EventFormSheet(patch: patch, right: right, unclaimed: isUnclaimed, zone: session.eventZone(for: patch),
+                EventFormSheet(patch: patch, right: right, unclaimed: isUnclaimed, trusted: envelope?.viewerTrusted == true, zone: session.eventZone(for: patch),
                                followersAllowed: patch.followerPermissions?.events != false) { event in
                     posted = event
                     // The glimpse and the head's count are the quilt's again.
@@ -274,6 +274,15 @@ struct PatchSheet: View {
             }
             Link(destination: api.webURL("patches/\(patch.slug)")) { Label("Visit patch website", systemImage: "safari") }
             ShareLink(item: api.webURL("patches/\(patch.slug)")) { Label("Share", systemImage: "square.and.arrow.up") }
+            // The reader's own Events list and nothing else (web ADR
+            // 2026-12-17); offered once the quilt has said what is muted.
+            if session.me != nil, session.mutedPatches != nil {
+                let muted = session.isMuted(patch.id)
+                Button { toggleMute(muted) } label: {
+                    Label(muted ? "Unmute events" : "Mute events", systemImage: muted ? "bell" : "bell.slash")
+                }
+                .accessibilityIdentifier("muteEvents")
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(Font.pw.subheadlineSemibold)
@@ -285,6 +294,16 @@ struct PatchSheet: View {
         }
         .accessibilityLabel("More")
         .accessibilityIdentifier("profileOverflow")
+    }
+    private func toggleMute(_ muted: Bool) {
+        Task {
+            do {
+                try await session.setMuted(!muted, id: patch.id, slug: patch.slug, name: patch.name)
+                feedback = RelationshipFeedback(text: muted ? "Events unmuted" : "Events muted in the Events list. They stay on this page and in My Quilt.", refused: false)
+            } catch {
+                feedback = RelationshipFeedback(text: ProposalDetailView.sentence(error, fallback: "Could not change this"), refused: true)
+            }
+        }
     }
     /// State is worn in the head, never disguised as an action. Each of these
     /// is a fact about the patch; the one door among them is claiming a
@@ -420,7 +439,8 @@ struct PatchSheet: View {
                 ForEach(events.prefix(3)) { event in
                     NavigationLink { EventDetail(quilt: session.quilt, initial: event, close: close) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(event.title).foregroundStyle(Color.pwText)
+                            Text(event.title).foregroundStyle(Color.pwText).calledOff(event.cancelled)
+                            if event.cancelled { CancelledPill() }
                             Text(event.dateLabel).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.accessibilityIdentifier("eventRow")

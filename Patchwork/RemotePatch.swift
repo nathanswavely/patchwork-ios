@@ -54,7 +54,8 @@ struct RemotePatchView: View {
                     Section {
                         ForEach(events) { event in
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(event.title).font(Font.pw.headline).foregroundStyle(Color.pwText)
+                                Text(event.title).font(Font.pw.headline).foregroundStyle(Color.pwText).calledOff(event.cancelled)
+                                if event.cancelled { CancelledPill() }
                                 Text(event.shortDateLabel).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                                 if let location = event.location, !location.isEmpty {
                                     Text(location).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted).lineLimit(1)
