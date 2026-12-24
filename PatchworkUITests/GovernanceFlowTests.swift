@@ -136,6 +136,26 @@ final class GovernanceFlowTests: XCTestCase {
         capture(app, "68 The discussion")
     }
 
+    /// Somebody else's comment can be reported, to the patch's admins first.
+    func testReportAComment() {
+        let app = launch(member: true)
+        openGovernance(app, tile: "quiltTile-common-thread")
+        openProposals(app)
+        let row = proposalRow(app, "Add a Tuesday evening session")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.buttons["voteApprove"].waitForExistence(timeout: 10))
+        let report = app.buttons.matching(identifier: "commentReport").firstMatch
+        XCTAssertTrue(scroll(app, to: report))
+        report.tap()
+        let heading = app.staticTexts["reportHeading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        XCTAssertEqual(heading.label, "Report this comment")
+        capture(app, "68a Report a comment")
+        app.buttons["reportSubmit"].tap()
+        XCTAssertTrue(app.staticTexts["reportSentHeading"].waitForExistence(timeout: 10))
+    }
+
     /// Signed out: the vote is readable, the buttons are not there, and the
     /// one door is the sign-in sheet. Nothing about commenting is offered.
     func testSignedOutSeesNoButtonsAndOneDoor() {
@@ -181,7 +201,39 @@ final class GovernanceFlowTests: XCTestCase {
         capture(app, "70 A follower")
     }
 
+    func testReportAPatchAndAProposal() {
+        let app = launch(member: true)
+        let patch = app.buttons["quiltTile-common-thread"]
+        XCTAssertTrue(patch.waitForExistence(timeout: 10))
+        patch.tap()
+        app.buttons["profileOverflow"].tap()
+        XCTAssertTrue(app.buttons["patchReport"].waitForExistence(timeout: 5))
+        app.buttons["patchReport"].tap()
+        sendReport(app, heading: "Report this patch")
+        app.buttons["closePatch"].tap()
+
+        openGovernance(app, tile: "quiltTile-common-thread")
+        openProposals(app)
+        let row = proposalRow(app, "Add a Tuesday evening session")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let report = app.buttons["proposalReport"]
+        XCTAssertTrue(scroll(app, to: report, above: app.descendants(matching: .any)["voteBar"]), "it scrolls clear of the vote bar")
+        report.tap()
+        sendReport(app, heading: "Report this proposal")
+    }
+
     // MARK: Helpers
+
+    /// Sends the report as the sheet opens, and closes it.
+    private func sendReport(_ app: XCUIApplication, heading: String) {
+        let title = app.staticTexts["reportHeading"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.label, heading)
+        app.buttons["reportSubmit"].tap()
+        XCTAssertTrue(app.staticTexts["reportSentHeading"].waitForExistence(timeout: 10))
+        app.buttons["reportDone"].tap()
+    }
 
     private func launch(member: Bool) -> XCUIApplication {
         let app = XCUIApplication()
@@ -233,10 +285,12 @@ final class GovernanceFlowTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "proposalRow", title)).firstMatch
     }
 
-    private func scroll(_ app: XCUIApplication, to element: XCUIElement, up: Bool = false, swipes: Int = 8) -> Bool {
+    private func scroll(_ app: XCUIApplication, to element: XCUIElement, above bar: XCUIElement? = nil, up: Bool = false, swipes: Int = 8) -> Bool {
         // Clear of the foot of the screen, too: a List reports a row as
         // hittable while it is half under the home indicator.
-        let clear = { element.exists && element.isHittable && element.frame.maxY < app.frame.maxY - 40 }
+        // Clear of `bar` as well, where one is pinned over the list's foot.
+        let foot = { bar.flatMap { $0.exists ? $0.frame.minY : nil } ?? app.frame.maxY - 40 }
+        let clear = { element.exists && element.isHittable && element.frame.maxY < foot() }
         for _ in 0..<swipes {
             if clear() { return true }
             if up { app.swipeDown() } else { app.swipeUp() }

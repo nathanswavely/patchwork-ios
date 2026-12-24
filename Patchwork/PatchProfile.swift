@@ -45,6 +45,7 @@ struct PatchSheet: View {
     @State private var claimInProgress = false
     /// The admin's edit of this patch, from the cover's ⋯.
     @State private var editing = false
+    @State private var reporting: ReportTarget?
     /// How much of the first glimpse shows under the head at rest: enough for
     /// its rule, its title and a line of it, cut off. The cut is the invitation.
     private let peek: CGFloat = 96
@@ -108,6 +109,7 @@ struct PatchSheet: View {
             }
         }
         .signInGate($signingIn)
+        .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
         .quiltSheet(isPresented: $editing) {
             EditPatchSheet(slug: patch.slug) {
                 feedback = RelationshipFeedback(text: PatchEditing.saved, refused: false)
@@ -274,6 +276,11 @@ struct PatchSheet: View {
             }
             Link(destination: api.webURL("patches/\(patch.slug)")) { Label("Visit patch website", systemImage: "safari") }
             ShareLink(item: api.webURL("patches/\(patch.slug)")) { Label("Share", systemImage: "square.and.arrow.up") }
+            // Signed in, and not to a patch's own admin, as on the web.
+            if session.me != nil && !PatchAdmin.runs(session.standing(for: patch.slug)) {
+                Button { reporting = ReportTarget(kind: .patch, id: patch.id, subject: patch.name) } label: { Label("Report", systemImage: "flag") }
+                    .accessibilityIdentifier("patchReport")
+            }
         } label: {
             Image(systemName: "ellipsis")
                 .font(Font.pw.subheadlineSemibold)

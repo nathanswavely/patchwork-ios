@@ -8,7 +8,8 @@ features first, then member actions, in a native iOS feel rather than the web's
 styling.
 
 **Last checked:** web `v0.38.0` (`54c03ec`) against app main `9abfd28`, on
-2026-12-06.
+2026-12-06. Since then only the release notes' client sections have been
+read, through `v0.45.0`; the route table has not been compared again.
 
 ## Keeping it current
 
@@ -58,7 +59,7 @@ two to each other.
 | `/patches/:slug/noticeboard`, `/:id`, `/new` | Built | `PatchNoticeboard`, `NoticeDetail`, `Noticeboard` | |
 | `/patches/:slug/claim`, `/setup` | Built | `Claiming`, `PatchCreation` | |
 | `/patches/:slug/settings/info`, `/appearance` | Built | `PatchForm` (edit mode), `PatchSettings` | Edit patch, from the profile's ⋯ menu |
-| `/patches/:slug/settings/members`, `/noticeboard` | Partial | `PatchAdmin`, `JoinRequests`, `NoticeReports` | Doors at the head of the admin's rooms. Since v0.38.0 the report queue carries proposal-comment rows, which the app misreads (below). A request from a follower wears a "follows" pill and drops the "Asked" day the listing can't give. Followers have their own room, each with Invite and Ban. The removed list is Banned, with each ban's end or its vote, and Lift ban |
+| `/patches/:slug/settings/members`, `/noticeboard` | Partial | `PatchAdmin`, `JoinRequests`, `NoticeReports` | Doors at the head of the admin's rooms. A request from a follower wears a "follows" pill and drops the "Asked" day the listing can't give. Followers have their own room, each with Invite and Ban. The removed list is Banned, with each ban's end or its vote, and Lift ban |
 | `/patches/:slug/settings/intro`, `/sources`, `/notifications`, `/verification`, `/danger` | Website | | Admin-only. The edit form links out |
 | `/patches/new`, `/submit` | Partial | `PatchCreation`, `PatchSuggestion` | Since v0.36.0 the web asks a new patch's timezone (`POST /nodes` takes `timezone`); the app sets it only in Edit patch. Since v0.38.0 the web runs creation in four steps (About, Where, Appearance, How it's run, `?step=N`) and offers the block drafter at Appearance; the app is one form with a preset tile, and leaves drafting to the website as Patch Settings does. Still one `POST /nodes` |
 | `/quilts/:host/patches/:slug` | Partial | `RemotePatch` | Read-only; no Follow for a patch on another quilt (`users/me/remote-follows`) |
@@ -90,6 +91,9 @@ two to each other.
 | Removal votes keep their names back (v0.43.0, client-breaking) | Built | `VoteRules.voterNamesNote`, `ProposalDetail` | The web's sentence for `voter_names` (`after_close`, `withdrawn`, `room_only`, `never`) stands in place of the voter list, with no Show voters. Entries marked `withheld` with no `voter_names` are left out rather than drawn as "Someone" |
 | Suspended accounts (v0.43.0, client-breaking) | Built | `QuiltSession`, `Suspended`, `API`, `Settings`, `StepUp` | `suspended_at` on `auth/me` holds the account apart (the app reads `auth/me` after every sign-in, because the sign-in answers don't carry it), and the quilt's tabs give way to one page: since when, an appeal to the stewards (`users/me/suspension`, `…/appeal`) with their reply, Download my data, Delete account, Sign out, the privacy policy and user agreement, and Switch quilt. A `403` with `"suspended": true` from anywhere asks `auth/me` again. Deleting while suspended names the patches only the stewards can hand on, and the Confirm sheet never offers to make recovery codes (refused while suspended); it offers to add a passkey where the app can use one. Coming back to the app reads the account again, so a lifted suspension lets the quilt back in |
 | Notification types from v0.43.0 | Built | `Notifications` | `proposal.revised`, `.outcome`, `.review_due`, `.sense_check`, `.sense_check_closed` and `admin.claim_verified` show the server's title and body, and a link to a proposal opens it here |
+| Changing how you sign in (v0.45.0, client-breaking) | Built | `StepUp`, `Settings`, `Passkeys` | Adding or removing a passkey, or making recovery codes, on a sign-in older than the quilt's fresh window (`fresh_signin_minutes`) opens the Confirm sheet with the web's reason, and Sign out as the second way through |
+| Muting a patch's events (v0.45.0) | Not yet | | `users/me/muted-patches`, `viewer_muted_events`. A mute made on the web already narrows the Events list here, because the server applies it |
+| Help requests and volunteering (v0.45.0) | Not yet | | `takes_volunteers`, `takes_requests` and the `help/*` routes. Off until a patch's admins turn it on |
 | Link addresses refused (v0.40.0, v0.41.0) | Built | `LinkAddress`, `PatchForm`, `Settings` | A patch's or profile's link with a scheme other than http or https is answered in the server's words before it is sent; the server adds `https://` to an address typed without one. Every other refusal is the server's sentence, sentence-cased |
 | Outcome notes (v0.43.0) | Not yet | | "What happens next" on a settled proposal (`outcomes`, `can_add_outcome`), and adding and striking one |
 | Several locations on a patch (v0.43.0) | Not yet | | `locations` on a node: the profile lists them and the map marks each. The app reads the first (`address`, `latitude`, `longitude`) as before |
@@ -103,7 +107,8 @@ two to each other.
 | Filter chips (web ADR 2026-10-29) | Partial | `FilterSheet` | The web shows one row of chips on the canvas, plus a find field; the app shows every chip in a sheet |
 | Event co-hosts (v0.38.0) | Partial | `Events` (detail) | Confirmed links show as "with" chips; the web names them in "Hosted by A, B, and C". No co-host picker on the event form (`POST events/{id}/links`), no "Can edit" (`can_edit`, `PATCH events/{id}/links/{nodeId}`), and a co-host with `viewer_co_edits` isn't offered Edit |
 | Repeating events (v0.38.0) | Not yet | | `repeat` on `POST events`: weekly on chosen weekdays, monthly by date or by nth or last weekday, with an interval and an end date. A date's page reads the rule (`repeat`, `series_id` on `GET events/{id}`) and offers Edit this date, Edit every date and Stop repeating (`event-series/{id}`). Each date already shows here as an ordinary event |
-| Reporting a proposal comment (v0.38.0) | Not yet | `ProposalDetail`, `NoticeReports` | No Report on a comment (`entity_type: "comment"`); the block sheet's "also report" reports the person. The patch queue now carries comment rows (`target`, `proposal_id`, `gone`); the app offers them a notice's actions, where the server takes `dismiss` and `remove`, and can't open the proposal |
+| Reporting a proposal comment (v0.38.0) | Built | `ProposalDetail`, `NoticeReports` | Report on every comment that isn't the reader's own. The patch queue names a comment as one, opens its proposal and offers dismiss and remove; a report about the viewing admin's own comment says another admin answers it |
+| Reporting a patch, an event or a proposal | Built | `PatchProfile`, `Events`, `ProposalDetail`, `NoticeDetail` | Report in a patch’s More menu (never to its own admin), on an event and on a proposal, for anyone signed in. The report goes to the instance admins |
 | The Label's message form (v0.38.0) | Not yet | | `POST label/message`, no account needed: a topic, a body, an optional reply address, and for "Something is broken" the screen as `page` and the app's own `client`. The web opens it from "Report a problem" in its footer. Belongs on the Label in `QuiltInfo` |
 | Bell dropdown | Built | `Notifications` | Desktop-only on the web; a phone gets the page, like the app's sheet |
 | Long lists past page one | Built | `MembershipPage`, `PatchCalendar` | Cursors followed |

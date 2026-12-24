@@ -124,6 +124,8 @@ enum NotificationIcon {
         ("membership.", "person.2"),
         ("event.", "mappin"),
         ("admin.", "wrench.and.screwdriver"),
+        // Before "comment.": something was reported, not said (web v0.38.0).
+        ("comment.reported", "shield"),
         ("comment.", "bubble.left"),
         ("notice.", "bubble.left"),
         // Cross-quilt: a followed remote patch said something (web ADR 024).

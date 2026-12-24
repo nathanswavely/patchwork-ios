@@ -186,6 +186,21 @@ final class AccountSettingsTests: XCTestCase {
         XCTAssertTrue(StepUp.needsStepUp(APIError.from(status: 403, data: Data(#"{"error":"x","code":"passkey_required"}"#.utf8))))
     }
 
+    /// Web v0.45.0: changing passkeys or codes on an older sign-in is refused
+    /// with how long a new one counts, and the sheet says so.
+    func testChangingHowYouSignInSaysASignInWouldDo() {
+        let body = #"{"error":"Confirm with a recovery code, or sign out and back in.","code":"passkey_required","fresh_signin_minutes":15}"#
+        let error = APIError.from(status: 403, data: Data(body.utf8))
+        XCTAssertTrue(StepUp.needsStepUp(error))
+        XCTAssertEqual(error.freshSignInMinutes, 15)
+        XCTAssertTrue(StepUp.reason(freshMinutes: 15).contains("for 15 minutes after you sign in"))
+        XCTAssertEqual(Passkeys.sentence(error, for: .enroll), "Confirm with a recovery code, or sign out and back in.")
+        // Every other step-up route, and an older quilt, names no minutes.
+        let other = APIError.from(status: 403, data: Data(#"{"error":"x","code":"sudo_required"}"#.utf8))
+        XCTAssertNil(other.freshSignInMinutes)
+        XCTAssertTrue(StepUp.reason(freshMinutes: nil).hasPrefix("This can’t be undone"))
+    }
+
     func testTheSoleAdminRefusalCarriesItsPatches() {
         let body = #"{"error":"hand these patches to somebody else first — you are their only admin","code":"sole_admin","patches":[{"slug":"common-thread","name":"Common Thread Studio"},{"slug":"listening-room","name":"The Listening Room"}]}"#
         let error = APIError.from(status: 409, data: Data(body.utf8))

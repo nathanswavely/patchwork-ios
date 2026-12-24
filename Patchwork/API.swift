@@ -51,6 +51,13 @@ enum APIError: LocalizedError, Equatable {
         if case .refused(let refusal, _) = self { return refusal.existingSlug }
         return nil
     }
+    /// How long after a sign-in the quilt lets a person change their passkeys
+    /// and recovery codes. Sent only by the routes that change them, where
+    /// signing in again is a second way through (web v0.45.0).
+    var freshSignInMinutes: Int? {
+        if case .refused(let refusal, _) = self { return refusal.freshSignInMinutes }
+        return nil
+    }
     /// The HTTP status behind a refusal, where there was one.
     var httpStatus: Int? {
         switch self {
@@ -106,10 +113,15 @@ struct Refusal: Decodable, Equatable {
     let movedTo: String?
     /// A suggestion's 409 names the patch it collided with: `existing_slug`.
     let existingSlug: String?
-    init(error: String, code: String?, patches: [PatchRef]? = nil, movedTo: String? = nil, existingSlug: String? = nil) {
+    /// `fresh_signin_minutes`, beside a step-up `code` (web v0.45.0).
+    let freshSignInMinutes: Int?
+    init(error: String, code: String?, patches: [PatchRef]? = nil, movedTo: String? = nil, existingSlug: String? = nil, freshSignInMinutes: Int? = nil) {
         self.error = error; self.code = code; self.patches = patches; self.movedTo = movedTo; self.existingSlug = existingSlug
+        self.freshSignInMinutes = freshSignInMinutes
     }
-    private enum CodingKeys: String, CodingKey { case error, code, patches, movedTo = "moved_to", existingSlug = "existing_slug" }
+    private enum CodingKeys: String, CodingKey {
+        case error, code, patches, movedTo = "moved_to", existingSlug = "existing_slug", freshSignInMinutes = "fresh_signin_minutes"
+    }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         error = ((try? container.decodeIfPresent(String.self, forKey: .error)) ?? nil)?
@@ -120,6 +132,7 @@ struct Refusal: Decodable, Equatable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         existingSlug = ((try? container.decodeIfPresent(String.self, forKey: .existingSlug)) ?? nil)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        freshSignInMinutes = (try? container.decodeIfPresent(Int.self, forKey: .freshSignInMinutes)) ?? nil
     }
 }
 

@@ -143,5 +143,24 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(ReportTarget(kind: .user, id: "x", subject: " ").named, "this person")
         XCTAssertEqual(ReportTarget(kind: .notice, id: "n", subject: "Kiln").destination, Noticeboard.reportDestination,
                        "a notice still goes to its patch's admins")
+        let comment = ReportTarget(kind: .comment, id: "c", subject: "")
+        XCTAssertEqual(comment.heading, "Report this comment")
+        XCTAssertEqual(comment.named, "this comment")
+        XCTAssertTrue(comment.destination.contains("within a day"), "a comment's report goes up a step")
+    }
+
+    func testPatchesEventsAndProposalsAreReportedToTheQuiltsAdmins() throws {
+        let patch = ReportTarget(kind: .patch, id: "p", subject: "Film Club")
+        XCTAssertEqual(patch.heading, "Report this patch")
+        XCTAssertEqual(patch.named, "Film Club")
+        XCTAssertEqual(ReportTarget(kind: .event, id: "e", subject: "Open mic").named, "“Open mic”")
+        XCTAssertEqual(ReportTarget(kind: .proposal, id: "q", subject: "").named, "this proposal")
+        for kind in [ReportBody.Kind.patch, .event, .proposal] {
+            XCTAssertEqual(ReportTarget(kind: kind, id: "x", subject: "").destination, People.reportDestination)
+            XCTAssertTrue(Noticeboard.reportReasons(for: kind).contains { $0.value == "unlabelled_ai" })
+        }
+        XCTAssertEqual(ReportBody.Kind.patch.rawValue, "node", "the server's word for a patch")
+        XCTAssertEqual(ReportBody.Kind.event.rawValue, "event")
+        XCTAssertEqual(ReportBody.Kind.proposal.rawValue, "proposal")
     }
 }

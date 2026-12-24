@@ -75,8 +75,7 @@ struct ProposalDetailView: View {
     @State private var commentFailure: String?
     @State private var deleting: ProposalComment?
     @State private var blocking: BlockTarget?
-    /// Only a report asked for with a block: comments have no Report of
-    /// their own here.
+    /// A comment being reported, or the person a block brought a report of.
     @State private var reporting: ReportTarget?
     @State private var reacting: Set<String> = []
     /// Which of the discussion's fields has the keyboard. The bar steps
@@ -198,6 +197,20 @@ struct ProposalDetailView: View {
                         voteSection(scroller)
                     }
                     discussion
+                }
+                // Last, so it never pushes the vote below the screen.
+                if detail != nil, sameQuilt, session.me != nil {
+                    Section {
+                        Button {
+                            reporting = ReportTarget(kind: .proposal, id: proposal.id, subject: proposal.title)
+                        } label: {
+                            Text("Report").font(Font.pw.subheadlineMedium).inkAction("flag")
+                                .frame(minHeight: 30).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Report this proposal")
+                        .accessibilityIdentifier("proposalReport")
+                    }
                 }
             }
             }.listRows()
@@ -885,7 +898,8 @@ struct ProposalDetailView: View {
         let canDelete = acting && Discussion.canDelete(comment, me: meID, standing: standing, isInstanceAdmin: isInstanceAdmin)
         let canBlock = Blocking.canBlock(authorId: comment.authorId ?? "", username: comment.authorUsername ?? "",
                                          hidden: comment.hidden, me: meID)
-        if canReply || canEdit || canDelete || canBlock {
+        let canReport = Noticeboard.canReport(authorId: comment.authorId ?? "", me: meID)
+        if canReply || canEdit || canDelete || canReport || canBlock {
             HStack(spacing: 18) {
                 if canReply {
                     smallAct("Reply", id: "commentReply") {
@@ -901,6 +915,11 @@ struct ProposalDetailView: View {
                 }
                 if canDelete {
                     smallAct("Delete", id: "commentDelete") { deleting = comment }
+                }
+                if canReport {
+                    smallAct("Report", id: "commentReport") {
+                        reporting = ReportTarget(kind: .comment, id: comment.id, subject: "")
+                    }
                 }
                 if canBlock {
                     smallAct("Block", id: "commentBlock") {

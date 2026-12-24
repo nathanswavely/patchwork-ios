@@ -156,6 +156,17 @@ enum StepUp {
         }
     }
 
+    /// Why the sheet is up. The routes that change passkeys and recovery
+    /// codes say how long a new sign-in counts for (web v0.45.0), and there
+    /// signing out and back in is a second way through; everywhere else it
+    /// is an act that cannot be undone. The words are the web's.
+    static func reason(freshMinutes: Int?) -> String {
+        guard let freshMinutes, freshMinutes > 0 else {
+            return "This can’t be undone, so the quilt asks for a fresh proof that it’s you, not only the session you’re signed in with."
+        }
+        return "Changing how you sign in needs a fresh proof it’s you. Signing out and back in also works: for \(freshMinutes) minutes after you sign in, you can change your passkeys and recovery codes."
+    }
+
     /// Said after a code has been spent, while two or fewer are left: at
     /// zero there is no way to confirm anything until a new set is made, and
     /// a new set costs a sign-out before it counts.
@@ -179,7 +190,11 @@ enum StepUp {
 /// waiting act — so whatever the act does next (dismiss Settings, sign out)
 /// never races a sheet still on its way down.
 @MainActor final class StepUpGate: ObservableObject {
-    struct Prompt: Identifiable { let id = UUID() }
+    struct Prompt: Identifiable {
+        let id = UUID()
+        /// Set where signing in again is a second way through.
+        let freshMinutes: Int?
+    }
     enum Outcome: Equatable { case confirmed, cancelled, signOut }
     /// The person chose to sign out from the sheet (the too-new path). The
     /// act's owner decides what that means for its own screens.
@@ -193,7 +208,7 @@ enum StepUp {
         do { return try await act() }
         catch {
             guard StepUp.needsStepUp(error) else { throw error }
-            switch await ask() {
+            switch await ask(freshMinutes: (error as? APIError)?.freshSignInMinutes) {
             case .confirmed: return try await act()
             case .cancelled: throw error
             case .signOut: throw SignOutRequested()
@@ -201,7 +216,7 @@ enum StepUp {
         }
     }
 
-    private func ask() async -> Outcome {
+    private func ask(freshMinutes: Int?) async -> Outcome {
         // A second caller while a sheet is up: the first is answered "no"
         // rather than left waiting on a sheet nobody will close for it.
         waiting?.resume(returning: .cancelled)
@@ -209,7 +224,7 @@ enum StepUp {
         outcome = .cancelled
         return await withCheckedContinuation { continuation in
             waiting = continuation
-            prompt = Prompt()
+            prompt = Prompt(freshMinutes: freshMinutes)
         }
     }
 
@@ -232,8 +247,8 @@ private struct StepUpPresenter: ViewModifier {
     let api: PatchworkAPI
     let suspended: Bool
     func body(content: Content) -> some View {
-        content.quiltSheet(item: $gate.prompt, onDismiss: { gate.dismissed() }) { _ in
-            StepUpSheet(api: api, suspended: suspended) { gate.finish($0) }
+        content.quiltSheet(item: $gate.prompt, onDismiss: { gate.dismissed() }) { prompt in
+            StepUpSheet(api: api, suspended: suspended, freshMinutes: prompt.freshMinutes) { gate.finish($0) }
         }
     }
 }
@@ -256,6 +271,9 @@ struct StepUpSheet: View {
     /// recovery codes, so the sheet never sends it to make a set, and
     /// offers a passkey instead, as the web's suspended page does.
     var suspended = false
+    /// The act changes how the person signs in, and a sign-in this many
+    /// minutes old or newer would do instead of a proof (web v0.45.0).
+    var freshMinutes: Int? = nil
     let onFinish: (StepUpGate.Outcome) -> Void
 
     private enum Phase: Equatable {
@@ -292,6 +310,9 @@ struct StepUpSheet: View {
                     case .deciding(let codes) where passkeyReady:
                         passkeyFirst(then: codes)
                     case .deciding(.enterCode(let ready)): enterCode(ready: ready)
+                    // With nothing to confirm with here, a new sign-in of any
+                    // kind is the way through, not one with a code.
+                    case .deciding(.signInAgain) where freshMinutes != nil, .deciding(.makeCodes) where freshMinutes != nil: freshSignIn
                     case .deciding(.signInAgain): signInAgain
                     case .deciding(.makeCodes) where suspended: needsPasskey
                     case .deciding(.makeCodes): makeCodes
@@ -322,8 +343,9 @@ struct StepUpSheet: View {
     private func passkeyFirst(then codes: StepUp.Confirm) -> some View {
         Group {
             heading("Confirm it’s you")
-            Text("This can’t be undone, so the quilt asks for a fresh proof that it’s you, not only the session you’re signed in with.")
+            Text(StepUp.reason(freshMinutes: freshMinutes))
                 .font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
+                .accessibilityIdentifier("stepUpReason")
             if let passkeyError {
                 Text(passkeyError).font(Font.pw.footnote).foregroundStyle(Color.pwText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -338,6 +360,7 @@ struct StepUpSheet: View {
                 Text(ready == 1 ? "One of your codes can confirm this." : "\(ready) of your codes can confirm this.")
                     .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
             }
+            if freshMinutes != nil { signOutButton }
         }
     }
 
@@ -380,7 +403,8 @@ struct StepUpSheet: View {
                 .accessibilityIdentifier("stepUpError")
                 // The two failures that no other code will fix get the door
                 // to what will, under the sentence that explains it.
-                if failureCode == "recovery_codes_too_new" { signOutButton }
+                // Not twice: a fresh sign-in already offers it below.
+                if failureCode == "recovery_codes_too_new", freshMinutes == nil { signOutButton }
                 if failureCode == "no_recovery_codes" {
                     if suspended { needsPasskey } else { makeCodesLink }
                 }
@@ -391,8 +415,9 @@ struct StepUpSheet: View {
     private func enterCode(ready: Int) -> some View {
         Group {
             heading("Confirm it’s you")
-            Text("This can’t be undone, so the quilt asks for a fresh proof that it’s you, not only the session you’re signed in with.")
+            Text(StepUp.reason(freshMinutes: freshMinutes))
                 .font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
+                .accessibilityIdentifier("stepUpReason")
             Text("Enter one of your recovery codes to confirm. Each code works once.")
                 .font(Font.pw.body).foregroundStyle(Color.pwText)
                 .accessibilityIdentifier("stepUpEnterCode")
@@ -400,8 +425,10 @@ struct StepUpSheet: View {
             primary("Confirm", identifier: "stepUpConfirm", enabled: RecoveryCode.isComplete(code)) { confirm() }
             Text(ready == 1 ? "One of your codes can confirm this." : "\(ready) of your codes can confirm this.")
                 .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+            if freshMinutes != nil { signOutButton }
         }
-        .onAppear { focused = true }
+        // Not where signing out would do as well: the keyboard covers that button.
+        .onAppear { if freshMinutes == nil { focused = true } }
     }
 
     private var signInAgain: some View {
@@ -412,6 +439,18 @@ struct StepUpSheet: View {
                 .accessibilityIdentifier("stepUpSignInAgain")
             Text("The rest of the set works from then on. A code made by the session asking to use it would prove nothing, which is why the first one costs a sign-out.")
                 .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+            primary("Sign out", identifier: "stepUpSignOut", enabled: true) { onFinish(.signOut) }
+        }
+    }
+
+    /// Changing passkeys or codes with no passkey this app can use and no
+    /// code that counts: any new sign-in is enough, the emailed code included.
+    private var freshSignIn: some View {
+        Group {
+            heading("Confirm it’s you")
+            Text(StepUp.reason(freshMinutes: freshMinutes))
+                .font(Font.pw.body).foregroundStyle(Color.pwText)
+                .accessibilityIdentifier("stepUpFreshSignIn")
             primary("Sign out", identifier: "stepUpSignOut", enabled: true) { onFinish(.signOut) }
         }
     }
@@ -577,6 +616,10 @@ struct RecoveryCodesSection: View {
     /// Confirm sheet), the sign-out that makes them count is offered right
     /// under them.
     var onSignOut: (() -> Void)? = nil
+    /// The owner's gate: a new set on an older sign-in asks for a fresh
+    /// proof first (web v0.45.0). The Confirm sheet's own page has none,
+    /// since it is already inside one, and offers Sign out instead.
+    var gate: StepUpGate? = nil
     @State private var status: RecoveryCodeStatus?
     @State private var fresh: [String] = []
     @State private var busy = false
@@ -584,6 +627,7 @@ struct RecoveryCodesSection: View {
     @State private var replacing = false
     @State private var sharing = false
     @State private var copied = false
+    @State private var needsSignIn = false
 
     var body: some View {
         Section {
@@ -621,7 +665,7 @@ struct RecoveryCodesSection: View {
                     .accessibilityIdentifier("recoveryCodesShare")
                 }
                 .foregroundStyle(Color.pwText)
-                if let onSignOut {
+                if gate == nil, let onSignOut {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Now sign out, then sign back in with one of these codes: you arrive confirmed, and the rest of the set can confirm from then on.")
                             .font(Font.pw.subheadline).foregroundStyle(Color.pwText)
@@ -667,6 +711,11 @@ struct RecoveryCodesSection: View {
             if let failure {
                 Text(failure).font(Font.pw.footnote).foregroundStyle(Color.pwText)
             }
+            if needsSignIn, let onSignOut {
+                Button { onSignOut() } label: { Text("Sign out").font(Font.pw.subheadline).inkAction("rectangle.portrait.and.arrow.right") }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("recoveryCodesSignInAgain")
+            }
         } header: {
             Text("Recovery codes").font(Font.pw.footnoteSemibold).foregroundStyle(Color.pwTextMuted)
         } footer: {
@@ -687,11 +736,19 @@ struct RecoveryCodesSection: View {
         busy = true
         failure = nil
         copied = false
+        needsSignIn = false
         defer { busy = false }
         do {
-            fresh = try await api.generateRecoveryCodes()
+            if let gate {
+                fresh = try await gate.run { try await api.generateRecoveryCodes() }
+            } else {
+                fresh = try await api.generateRecoveryCodes()
+            }
             await load()
+        } catch is StepUpGate.SignOutRequested {
+            onSignOut?()
         } catch {
+            needsSignIn = gate == nil && StepUp.needsStepUp(error)
             failure = SignInModel.sentence(error)
         }
     }

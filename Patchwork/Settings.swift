@@ -187,7 +187,7 @@ struct SettingsIndex: View {
                     row("Discovery", detail: DiscoverySettings.summary(session.me),
                         symbol: "eye", id: "settingsDiscovery") { DiscoverySettings() }
                     row("Notifications", detail: "What reaches you, and how", symbol: "bell", id: "settingsNotifications") { NotificationPreferencesView() }
-                    row("Security", detail: "Recovery codes and devices", symbol: "lock", id: "settingsSecurity") { SecuritySettings() }
+                    row("Security", detail: "Recovery codes and devices", symbol: "lock", id: "settingsSecurity") { SecuritySettings(onExit: onExit) }
                     row("My Patches", detail: "Visibility and who can reach you", symbol: "square.grid.2x2", id: "settingsPatches") { MyPatchesSettings(onExit: onExit) }
                     row(Blocking.settingsTitle, detail: Blocking.settingsDetail, symbol: "hand.raised", id: "settingsBlocked") { BlockedPeopleSettings() }
                     row("Your data", detail: "Download or take a copy", symbol: "square.and.arrow.down", id: "settingsData") { YourDataSettings() }
@@ -578,7 +578,11 @@ struct DiscoverySettings: View {
 // MARK: - Security
 
 struct SecuritySettings: View {
+    let onExit: (SettingsExit) -> Void
     @EnvironmentObject private var session: QuiltSession
+    /// Changing a passkey or the codes on a sign-in older than the quilt's
+    /// fresh window asks for a proof first (web v0.45.0).
+    @StateObject private var gate = StepUpGate()
     @State private var sessions: [AccountSession]?
     @State private var failure: String?
     @State private var confirmOthers = false
@@ -587,7 +591,7 @@ struct SecuritySettings: View {
     var body: some View {
         List {
             Group {
-                RecoveryCodesSection(api: session.api)
+                RecoveryCodesSection(api: session.api, onSignOut: { onExit(.signOut) }, gate: gate)
                 Section {
                     if let sessions {
                         ForEach(sessions) { row in sessionRow(row) }
@@ -614,7 +618,7 @@ struct SecuritySettings: View {
                 } footer: {
                     settingsFootnote("Where you’re signed in to this quilt. Sign out any you don’t recognise.")
                 }
-                PasskeysSection()
+                PasskeysSection(gate: gate, onSignOut: { onExit(.signOut) })
             }
             .listRows()
         }
@@ -623,6 +627,7 @@ struct SecuritySettings: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadSessions() }
         .refreshable { await loadSessions() }
+        .stepUpSheet(gate, api: session.api)
     }
 
     private func sessionRow(_ row: AccountSession) -> some View {
@@ -967,6 +972,8 @@ struct DeleteAccountSettings: View {
 /// On any other quilt, one plain line instead of a list — a button that
 /// cannot work would be a promise the app cannot keep (web ADR 2026-09-20).
 struct PasskeysSection: View {
+    let gate: StepUpGate
+    let onSignOut: () -> Void
     @EnvironmentObject private var session: QuiltSession
     @State private var passkeys: [PasskeyCredential]?
     @State private var failure: String?
@@ -1045,8 +1052,10 @@ struct PasskeysSection: View {
         busy = true
         defer { busy = false }
         do {
-            try await session.api.addPasskey()
+            try await gate.run { try await session.api.addPasskey() }
             await load()
+        } catch is StepUpGate.SignOutRequested {
+            onSignOut()
         } catch {
             if let sentence = Passkeys.sentence(error, for: .enroll) { failure = sentence }
         }
@@ -1060,7 +1069,8 @@ struct PasskeysSection: View {
     }
 
     private func remove(_ passkey: PasskeyCredential) async {
-        do { try await session.api.removePasskey(passkey.id); await load() }
+        do { try await gate.run { try await session.api.removePasskey(passkey.id) }; await load() }
+        catch is StepUpGate.SignOutRequested { onSignOut() }
         catch { failure = SignInModel.sentence(error) }
     }
 }

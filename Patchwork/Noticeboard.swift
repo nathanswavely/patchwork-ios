@@ -327,10 +327,14 @@ enum Noticeboard {
     static let unlabelledAILabel = "AI-made content without a label"
 
     /// The reasons a report about this kind of thing is offered. Unlabelled
-    /// AI only where the question is asked: a notice, never a reply or a
-    /// person, which carry no answer to correct.
+    /// AI only where the question is asked: a notice, a patch, an event or a
+    /// proposal, never a reply, a comment or a person, which carry no answer
+    /// to correct.
     static func reportReasons(for kind: ReportBody.Kind) -> [(label: String, value: String)] {
-        kind == .notice ? reportReasons : reportReasons.filter { $0.value != unlabelledAI }
+        switch kind {
+        case .notice, .patch, .event, .proposal: return reportReasons
+        case .reply, .comment, .user: return reportReasons.filter { $0.value != unlabelledAI }
+        }
     }
 
     /// A stored reason in words: the code read back, every other reason
@@ -343,6 +347,9 @@ enum Noticeboard {
     /// web's shared dialog says "the instance admins" here, which is true of
     /// every other kind of report and not of this one.
     static let reportDestination = "Reports about notices and replies go to this patch’s admins."
+    /// A proposal's comment goes to the same admins, and a step up when none
+    /// of them answers (web ADR 2026-12-02). The web's sentence.
+    static let commentReportDestination = "Reports go to this patch’s admins first, and to the instance admins if nobody answers within a day."
 }
 
 /// A notice being written, or rewritten.
@@ -425,10 +432,11 @@ struct RepliesSwitchBody: Encodable, Equatable {
 }
 
 /// `POST reports`, the quilt's one report endpoint, for the two kinds this
-/// room has and for a person (`entity_id` is their id, never their
-/// username).
+/// room has, for a comment under a proposal (web v0.38.0), for a patch, an
+/// event or a proposal, and for a person (`entity_id` is their id, never
+/// their username).
 struct ReportBody: Encodable, Equatable {
-    enum Kind: String, Encodable { case notice, reply, user }
+    enum Kind: String, Encodable { case notice, reply, user, comment, event, proposal, patch = "node" }
     var entityType: Kind
     var entityId: String
     var reason: String
