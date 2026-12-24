@@ -523,11 +523,12 @@ struct MyPatchDetail: View {
                     }
                     NotificationLevelSection(slug: slug)
                     if let failure {
-                        Section { Text(failure).font(Font.pw.footnote).foregroundStyle(Color.pwText).accessibilityIdentifier("myPatchError") }
+                        Section { Text(failure).font(Font.pw.footnote).foregroundStyle(Color.pwText).accessibilityIdentifier("myPatchError").id(StatusLine.id) }
                     } else if let note {
                         Section {
                             Label(note, systemImage: "checkmark").font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
                                 .accessibilityIdentifier("myPatchNote")
+                                .id(StatusLine.id)
                         }
                     }
                     if row.standing == .active(.member) {
@@ -546,6 +547,7 @@ struct MyPatchDetail: View {
             .listRows()
         }
         .groundedList()
+        .scrollsToStatus(failure ?? note, anchor: nil)
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if let row { visible = row.visible ?? true } }

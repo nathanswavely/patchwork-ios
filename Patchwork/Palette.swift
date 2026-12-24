@@ -245,12 +245,14 @@ enum StatusLine { static let id = "statusLine" }
 extension View {
     /// Brings that line into view when it arrives. The acts it answers sit
     /// further down the list, where the reader would not see it.
-    func scrollsToStatus(_ status: String?) -> some View {
+    /// A nil `anchor` moves the page only as far as it must, for a page
+    /// whose acts sit both above and below the line.
+    func scrollsToStatus(_ status: String?, anchor: UnitPoint? = .top) -> some View {
         ScrollViewReader { scroller in
             onChange(of: status) { _, line in
                 guard line != nil else { return }
                 // After the update that puts the row in the list.
-                Task { @MainActor in withAnimation { scroller.scrollTo(StatusLine.id, anchor: .top) } }
+                Task { @MainActor in withAnimation { scroller.scrollTo(StatusLine.id, anchor: anchor) } }
             }
         }
     }

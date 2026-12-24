@@ -115,6 +115,7 @@ final class ClientV043FlowTests: XCTestCase {
         voters.tap()
         let reason = app.buttons.matching(identifier: "voterReason").firstMatch
         XCTAssertTrue(reason.waitForExistence(timeout: 5), "a rejecting voter's reason is one tap away")
+        XCTAssertTrue(scroll(app, to: reason))
         reason.tap()
         XCTAssertTrue(app.staticTexts["The school can borrow it, but not over the winter show."].waitForExistence(timeout: 5))
     }
@@ -254,9 +255,17 @@ final class ClientV043FlowTests: XCTestCase {
     private func scroll(_ app: XCUIApplication, to element: XCUIElement, up: Bool = false, swipes: Int = 8) -> Bool {
         // Clear of the foot of the screen, too: a List reports a row as
         // hittable while it is half under the home indicator or the bar.
-        let clear = { element.exists && element.isHittable && element.frame.maxY < app.frame.maxY - 90 }
+        // And clear of the bar at the head, which takes the tap instead of a
+        // button that a swipe has carried up under it.
+        let head: CGFloat = 130
+        let clear = { element.exists && element.isHittable && element.frame.minY >= head && element.frame.maxY < app.frame.maxY - 90 }
         for _ in 0..<swipes {
             if clear() { return true }
+            if !up, element.exists, element.frame.minY < head {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                    .press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+                continue
+            }
             if up { app.swipeDown() } else { app.swipeUp() }
         }
         return clear()
