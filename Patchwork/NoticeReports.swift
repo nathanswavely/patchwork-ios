@@ -78,7 +78,7 @@ struct NoticeReportsView: View {
                 ProgressView()
             }
         }
-        .sheet(item: $reviewing) { report in
+        .quiltSheet(item: $reviewing) { report in
             ReviewReportSheet(report: report) { action, note in Task { await act(action, note: note, on: report) } }
         }
         .navigationDestination(item: $opened) { NoticeDetailView(quilt: session.quilt, initial: $0, close: close) }

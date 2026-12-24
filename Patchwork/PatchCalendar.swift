@@ -138,14 +138,14 @@ struct PatchCalendar: View {
             }
             if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
         }
-        .sheet(isPresented: $subscribing) {
+        .quiltSheet(isPresented: $subscribing) {
             NavigationStack { SubscribeToPatch(api: api, slug: patch.slug, name: patch.name) }
                 .presentationDetents([.medium, .large])
         }
         // The post opens once the form has gone, from here — a push onto
         // this calendar's own stack, so Back is the calendar with the new
         // night already in it.
-        .sheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
+        .quiltSheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
             if case .form(let right) = door {
                 EventFormSheet(patch: node, right: right, unclaimed: envelope?.isUnclaimed ?? node.communityListing,
                                zone: session.eventZone(for: node),

@@ -114,14 +114,14 @@ struct NoticeDetailView: View {
             Button("Remove", role: .destructive) { remove(reply) }
             Button("Cancel", role: .cancel) {}
         }
-        .sheet(isPresented: $editing) {
+        .quiltSheet(isPresented: $editing) {
             NoticeFormSheet(mode: .edit(notice)) { updated, _ in
                 loadedNotice = updated
                 status = "Notice updated"
                 changed()
             }
         }
-        .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
         .blockSheet($blocking, reporting: $reporting, api: api)
         .personDestination($person, quilt: quilt, close: close)
         .task { await load(); await loadReplies() }

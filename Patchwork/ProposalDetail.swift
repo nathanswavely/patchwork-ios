@@ -237,7 +237,7 @@ struct ProposalDetailView: View {
         } message: { comment in
             if let line = Discussion.deleteMessage(comment, mine: Discussion.canEdit(comment, me: meID)) { Text(line) }
         }
-        .sheet(isPresented: $reasoning) {
+        .quiltSheet(isPresented: $reasoning) {
             RejectReasonSheet(api: api, proposalID: proposal.id) {
                 await load()
                 await loadComments()
@@ -247,7 +247,7 @@ struct ProposalDetailView: View {
         }
         .signInGate($signingIn)
         .personDestination($person, quilt: quilt, close: close)
-        .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
         .blockSheet($blocking, reporting: $reporting, api: api)
         // A block or an unblock folds comments away or brings them back. The
         // proposal itself is an act, and is never hidden.

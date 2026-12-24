@@ -185,7 +185,7 @@ struct MyPatchesSettings: View {
         .onChange(of: scenePhase) { _, now in
             if now == .active { Task { claims = (try? await session.api.claims()) ?? claims } }
         }
-        .sheet(item: $joining) { row in
+        .quiltSheet(item: $joining) { row in
             JoinSheet(name: row.name, join: MyPatchesRules.rung(row) ?? .now) { message in
                 await perform(row) {
                     let status = try await session.join(row.slug, message: message)
@@ -540,12 +540,11 @@ struct MyPatchDetail: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { if let row { visible = row.visible ?? true } }
         .task { card = try? await session.api.contactItems() }
-        .sheet(isPresented: $sharing) {
+        .quiltSheet(isPresented: $sharing) {
             ContactSharingSheet(slug: slug, name: name) { count in
                 note = ContactWording.shareOutcome(patch: name, count: count)
                 failure = nil
             }
-            .environmentObject(session)
         }
         .confirmationDialog("Leave \(name)?", isPresented: $confirmingLeave, titleVisibility: .visible) {
             Button("Leave", role: .destructive) { Task { await leave() } }

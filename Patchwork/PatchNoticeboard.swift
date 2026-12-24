@@ -158,7 +158,7 @@ struct PatchNoticeboard: View {
             NoticeDetailView(quilt: quilt, initial: opened.notice, note: opened.line, close: close) { stale = true; changed() }
         }
         .personDestination($person, quilt: quilt, close: close)
-        .sheet(isPresented: $composing, onDismiss: {
+        .quiltSheet(isPresented: $composing, onDismiss: {
             if let putUp {
                 opened = Opened(notice: putUp.notice, line: putUp.line)
                 self.putUp = nil
