@@ -560,8 +560,8 @@ struct NoticeDetailView: View {
 
 // MARK: - Reporting
 
-/// What is being reported: a notice by its title, a reply, or a person by
-/// their name.
+/// What is being reported: a notice by its title, a reply, a proposal's
+/// comment, or a person by their name.
 struct ReportTarget: Identifiable, Hashable {
     let kind: ReportBody.Kind
     let id: String
@@ -573,6 +573,7 @@ struct ReportTarget: Identifiable, Hashable {
         case .notice: return "Report this notice"
         case .reply: return "Report this reply"
         case .user: return "Report this person"
+        case .comment: return "Report this comment"
         }
     }
     var named: String {
@@ -580,12 +581,19 @@ struct ReportTarget: Identifiable, Hashable {
         switch kind {
         case .notice: return title.isEmpty ? "this notice" : "“\(title)”"
         case .reply: return "this reply"
+        case .comment: return "this comment"
         case .user: return title.isEmpty ? "this person" : title
         }
     }
     /// Who reads it. A notice or a reply goes to its patch's admins; a person
     /// belongs to no one patch, so a report about them goes to the quilt's.
-    var destination: String { kind == .user ? People.reportDestination : Noticeboard.reportDestination }
+    var destination: String {
+        switch kind {
+        case .user: return People.reportDestination
+        case .comment: return Noticeboard.commentReportDestination
+        case .notice, .reply: return Noticeboard.reportDestination
+        }
+    }
 }
 
 /// The web's report dialog as a sheet: a reason from its list, room to say

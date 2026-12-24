@@ -3094,6 +3094,14 @@ enum PreviewData {
                 reportSerial += 1
                 return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
             }
+            // A proposal's comment, for whoever can read the proposal.
+            if kind == "comment" {
+                guard threads.values.contains(where: { $0.contains { $0.id == id } }) else {
+                    throw APIError.message("target entity not found", status: 404)
+                }
+                reportSerial += 1
+                return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
+            }
             let noticeId = kind == "reply" ? noticeReplies.first { $0.id == id }?.noticeId : (kind == "notice" ? id : nil)
             guard let noticeId, (try? noticeIndex(noticeId)) != nil else {
                 throw APIError.message("target entity not found", status: 404)

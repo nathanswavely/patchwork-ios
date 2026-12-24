@@ -343,6 +343,9 @@ enum Noticeboard {
     /// web's shared dialog says "the instance admins" here, which is true of
     /// every other kind of report and not of this one.
     static let reportDestination = "Reports about notices and replies go to this patch’s admins."
+    /// A proposal's comment goes to the same admins, and a step up when none
+    /// of them answers (web ADR 2026-12-02). The web's sentence.
+    static let commentReportDestination = "Reports go to this patch’s admins first, and to the instance admins if nobody answers within a day."
 }
 
 /// A notice being written, or rewritten.
@@ -425,10 +428,10 @@ struct RepliesSwitchBody: Encodable, Equatable {
 }
 
 /// `POST reports`, the quilt's one report endpoint, for the two kinds this
-/// room has and for a person (`entity_id` is their id, never their
-/// username).
+/// room has, for a comment under a proposal (web v0.38.0) and for a person
+/// (`entity_id` is their id, never their username).
 struct ReportBody: Encodable, Equatable {
-    enum Kind: String, Encodable { case notice, reply, user }
+    enum Kind: String, Encodable { case notice, reply, user, comment }
     var entityType: Kind
     var entityId: String
     var reason: String

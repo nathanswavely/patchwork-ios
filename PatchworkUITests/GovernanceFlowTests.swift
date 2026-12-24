@@ -136,6 +136,26 @@ final class GovernanceFlowTests: XCTestCase {
         capture(app, "68 The discussion")
     }
 
+    /// Somebody else's comment can be reported, to the patch's admins first.
+    func testReportAComment() {
+        let app = launch(member: true)
+        openGovernance(app, tile: "quiltTile-common-thread")
+        openProposals(app)
+        let row = proposalRow(app, "Add a Tuesday evening session")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.buttons["voteApprove"].waitForExistence(timeout: 10))
+        let report = app.buttons.matching(identifier: "commentReport").firstMatch
+        XCTAssertTrue(scroll(app, to: report))
+        report.tap()
+        let heading = app.staticTexts["reportHeading"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 10))
+        XCTAssertEqual(heading.label, "Report this comment")
+        capture(app, "68a Report a comment")
+        app.buttons["reportSubmit"].tap()
+        XCTAssertTrue(app.staticTexts["reportSentHeading"].waitForExistence(timeout: 10))
+    }
+
     /// Signed out: the vote is readable, the buttons are not there, and the
     /// one door is the sign-in sheet. Nothing about commenting is offered.
     func testSignedOutSeesNoButtonsAndOneDoor() {

@@ -143,5 +143,9 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(ReportTarget(kind: .user, id: "x", subject: " ").named, "this person")
         XCTAssertEqual(ReportTarget(kind: .notice, id: "n", subject: "Kiln").destination, Noticeboard.reportDestination,
                        "a notice still goes to its patch's admins")
+        let comment = ReportTarget(kind: .comment, id: "c", subject: "")
+        XCTAssertEqual(comment.heading, "Report this comment")
+        XCTAssertEqual(comment.named, "this comment")
+        XCTAssertTrue(comment.destination.contains("within a day"), "a comment's report goes up a step")
     }
 }

@@ -24,6 +24,7 @@ struct NoticeReportsView: View {
     @State private var outcome: AdminOutcome?
     @State private var reviewing: NoticeReport?
     @State private var opened: Notice?
+    @State private var openedProposal: Proposal?
 
     private var runs: Bool { PatchAdmin.runs(session.standing(for: slug)) }
 
@@ -82,6 +83,7 @@ struct NoticeReportsView: View {
             ReviewReportSheet(report: report) { action, note in Task { await act(action, note: note, on: report) } }
         }
         .navigationDestination(item: $opened) { NoticeDetailView(quilt: session.quilt, initial: $0, close: close) }
+        .navigationDestination(item: $openedProposal) { ProposalDetailView(quilt: session.quilt, initial: $0, close: close) }
         .task { if !loaded { await load() } }
         .onChange(of: tab) { _, _ in outcome = nil; Task { await load() } }
         .refreshable { await load() }
@@ -90,17 +92,20 @@ struct NoticeReportsView: View {
     private func row(_ report: NoticeReport) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(NoticeReports.head(report)).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
-            if report.gone || report.noticeId.isEmpty {
+            if report.gone || (report.noticeId.isEmpty && report.proposalId.isEmpty) {
                 Text(report.gone ? NoticeReports.gone : report.target)
                     .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
             } else {
-                // What was reported, as a door to the notice it is on.
-                Button { opened = Notice(id: report.noticeId) } label: {
+                // What was reported, as a door to the notice or proposal it is on.
+                Button {
+                    if report.proposalId.isEmpty { opened = Notice(id: report.noticeId) }
+                    else { openedProposal = Proposal(id: report.proposalId, title: "") }
+                } label: {
                     Text(report.target).font(Font.pw.headline).multilineTextAlignment(.leading).lineLimit(4)
                         .inkRow(fills: false).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .accessibilityHint("Opens the notice")
+                .accessibilityHint(report.proposalId.isEmpty ? "Opens the notice" : "Opens the proposal")
                 .accessibilityIdentifier("reportOpen-\(report.id)")
             }
             Text(Noticeboard.reasonLabel(report.reason)).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
@@ -109,7 +114,11 @@ struct NoticeReportsView: View {
                 Text(report.details).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if report.status == "pending" {
+            if report.status == "pending" && report.aboutYou {
+                Text(NoticeReports.aboutYou).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("reportAboutYou-\(report.id)")
+            } else if report.status == "pending" {
                 Button { reviewing = report } label: {
                     Text("Review").font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwOnAccent).frame(minHeight: 30)
                 }
