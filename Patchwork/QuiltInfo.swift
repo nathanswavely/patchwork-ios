@@ -32,13 +32,14 @@ struct QuiltInfoSheet: View {
 /// field, and the field loses focus mid-typing.
 enum InfoPage: Hashable, Identifiable {
     var id: Self { self }
-    case about, label, lining, governance, privacy, terms
+    case about, label, lining, governance, feedback, privacy, terms
     var title: String {
         switch self {
         case .about: return "About"
         case .label: return "The Label"
         case .lining: return "The Lining"
         case .governance: return "How governance works"
+        case .feedback: return "Send feedback"
         case .privacy: return "Privacy Policy"
         case .terms: return "User Agreement"
         }
@@ -49,6 +50,7 @@ enum InfoPage: Hashable, Identifiable {
         case .label: return "tag"
         case .lining: return "text.book.closed"
         case .governance: return "building.columns"
+        case .feedback: return "envelope"
         case .privacy: return "hand.raised"
         case .terms: return "doc.plaintext"
         }
@@ -60,6 +62,7 @@ enum InfoPage: Hashable, Identifiable {
         case .label: return "infoLabel"
         case .lining: return "infoLining"
         case .governance: return "infoGovernance"
+        case .feedback: return "infoFeedback"
         case .privacy: return "infoPrivacy"
         case .terms: return "infoTerms"
         }
@@ -70,6 +73,7 @@ enum InfoPage: Hashable, Identifiable {
         case .label: LabelView()
         case .lining: LiningView()
         case .governance: GovernanceView()
+        case .feedback: FeedbackView()
         case .privacy: LegalView(doc: .privacy)
         case .terms: LegalView(doc: .terms)
         }
@@ -100,7 +104,7 @@ struct QuiltInfoList: View {
                 }
             }
             Section {
-                ForEach([InfoPage.about, .label, .lining, .governance], id: \.self) { page in
+                ForEach([InfoPage.about, .label, .lining, .governance, .feedback], id: \.self) { page in
                     NavigationLink { page.view } label: { Label(page.title, systemImage: page.symbol) }
                         .accessibilityIdentifier(page.identifier)
                 }
@@ -139,7 +143,7 @@ struct QuiltInfoList: View {
 /// hosts the live search field.
 struct QuiltInfoFooter: View {
     private let pages: [(page: InfoPage, title: String)] =
-        [(.label, "The Label"), (.about, "About"), (.privacy, "Privacy"), (.terms, "Terms")]
+        [(.label, "The Label"), (.about, "About"), (.privacy, "Privacy"), (.terms, "Terms"), (.feedback, "Feedback")]
     @State private var opened: InfoPage?
     var body: some View {
         // One row where it fits; at the larger text sizes, where four words

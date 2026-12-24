@@ -87,6 +87,7 @@
 		8F0C633F168CEEA16DB24E00 /* Links.swift in Sources */ = {isa = PBXBuildFile; fileRef = A916D1C479F251AA25E21B74 /* Links.swift */; };
 		929B94F43A1AD5F5C11FF403 /* NotificationsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12490C966FAACE5C55A51707 /* NotificationsTests.swift */; };
 		93813F222FEC1F017CE110D7 /* NoticeboardFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 770179CED65BEF6BCBBF53DF /* NoticeboardFlowTests.swift */; };
+		E4D0B0A5E1D24F6C9A3E7702 /* HelpFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4D0B0A5E1D24F6C9A3E7701 /* HelpFlowTests.swift */; };
 		958B31A35886BB3D2B136AB1 /* BlockingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08547B48927B1DCF3AE42527 /* BlockingTests.swift */; };
 		9623331CBCA3FBDE603CF0A5 /* PatchAdmin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44033C62C60DE5758C6859B4 /* PatchAdmin.swift */; };
 		98CB3A497DAB7E134B7AC335 /* PatchSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB9B98C974C67D39121579D8 /* PatchSettingsTests.swift */; };
@@ -113,6 +114,7 @@
 		BF94C1EFE2CF761AAFD503A1 /* BlockingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A475E503F116A8D59C93D2AA /* BlockingTests.swift */; };
 		BFC63B0FDED62D38D285ECE7 /* QuiltAppearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F835B323C364F03960F9F85D /* QuiltAppearanceTests.swift */; };
 		C107B0A5E1D24F6C9A3E7704 /* QuiltClothTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C107B0A5E1D24F6C9A3E7703 /* QuiltClothTests.swift */; };
+		E4C0B0A5E1D24F6C9A3E7702 /* HelpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4C0B0A5E1D24F6C9A3E7701 /* HelpTests.swift */; };
 		E3B0B0A5E1D24F6C9A3E7702 /* RoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B0B0A5E1D24F6C9A3E7701 /* RoomTests.swift */; };
 		E2D0B0A5E1D24F6C9A3E7702 /* PatchPeopleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2D0B0A5E1D24F6C9A3E7701 /* PatchPeopleTests.swift */; };
 		E1D0B0A5E1D24F6C9A3E7702 /* EventMarksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1D0B0A5E1D24F6C9A3E7701 /* EventMarksTests.swift */; };
@@ -144,6 +146,12 @@
 		F22887B76A0A581F1DBBE60B /* PreviewData.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC491BDA8B532F53F22BCE42 /* PreviewData.swift */; };
 		F29C25AADC39146B0395F955 /* QuiltCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4510113B947EAF0DB94F046F /* QuiltCanvas.swift */; };
 		C107B0A5E1D24F6C9A3E7702 /* QuiltCloth.swift in Sources */ = {isa = PBXBuildFile; fileRef = C107B0A5E1D24F6C9A3E7701 /* QuiltCloth.swift */; };
+		E4B0B0A5E1D24F6C9A3E7702 /* Feedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4B0B0A5E1D24F6C9A3E7701 /* Feedback.swift */; };
+		E4A0B0A5E1D24F6C9A3E7702 /* HelpPreviewData.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4A0B0A5E1D24F6C9A3E7701 /* HelpPreviewData.swift */; };
+		E3F0B0A5E1D24F6C9A3E7702 /* HelpGlimpse.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3F0B0A5E1D24F6C9A3E7701 /* HelpGlimpse.swift */; };
+		E3E0B0A5E1D24F6C9A3E7702 /* HelpRequestViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E0B0A5E1D24F6C9A3E7701 /* HelpRequestViews.swift */; };
+		E3D0B0A5E1D24F6C9A3E7702 /* HelpDesk.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3D0B0A5E1D24F6C9A3E7701 /* HelpDesk.swift */; };
+		E3C0B0A5E1D24F6C9A3E7702 /* Help.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C0B0A5E1D24F6C9A3E7701 /* Help.swift */; };
 		E3A0B0A5E1D24F6C9A3E7702 /* ProposalChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3A0B0A5E1D24F6C9A3E7701 /* ProposalChanges.swift */; };
 		E2F0B0A5E1D24F6C9A3E7702 /* ModerationLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F0B0A5E1D24F6C9A3E7701 /* ModerationLog.swift */; };
 		E2E0B0A5E1D24F6C9A3E7702 /* Mentions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E0B0A5E1D24F6C9A3E7701 /* Mentions.swift */; };
@@ -220,6 +228,12 @@
 		44033C62C60DE5758C6859B4 /* PatchAdmin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchAdmin.swift; sourceTree = "<group>"; };
 		4510113B947EAF0DB94F046F /* QuiltCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltCanvas.swift; sourceTree = "<group>"; };
 		C107B0A5E1D24F6C9A3E7701 /* QuiltCloth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltCloth.swift; sourceTree = "<group>"; };
+		E4B0B0A5E1D24F6C9A3E7701 /* Feedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Feedback.swift; sourceTree = "<group>"; };
+		E4A0B0A5E1D24F6C9A3E7701 /* HelpPreviewData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpPreviewData.swift; sourceTree = "<group>"; };
+		E3F0B0A5E1D24F6C9A3E7701 /* HelpGlimpse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpGlimpse.swift; sourceTree = "<group>"; };
+		E3E0B0A5E1D24F6C9A3E7701 /* HelpRequestViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpRequestViews.swift; sourceTree = "<group>"; };
+		E3D0B0A5E1D24F6C9A3E7701 /* HelpDesk.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpDesk.swift; sourceTree = "<group>"; };
+		E3C0B0A5E1D24F6C9A3E7701 /* Help.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Help.swift; sourceTree = "<group>"; };
 		E3A0B0A5E1D24F6C9A3E7701 /* ProposalChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProposalChanges.swift; sourceTree = "<group>"; };
 		E2F0B0A5E1D24F6C9A3E7701 /* ModerationLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModerationLog.swift; sourceTree = "<group>"; };
 		E2E0B0A5E1D24F6C9A3E7701 /* Mentions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Mentions.swift; sourceTree = "<group>"; };
@@ -257,6 +271,7 @@
 		73236C64CF82F56019DF7AC1 /* Relationship.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Relationship.swift; sourceTree = "<group>"; };
 		7383BF37670A958AB4682100 /* PersonProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonProfile.swift; sourceTree = "<group>"; };
 		770179CED65BEF6BCBBF53DF /* NoticeboardFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeboardFlowTests.swift; sourceTree = "<group>"; };
+		E4D0B0A5E1D24F6C9A3E7701 /* HelpFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpFlowTests.swift; sourceTree = "<group>"; };
 		7AC4F7EE1A9AFDA8388654EA /* PatchNoticeboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchNoticeboard.swift; sourceTree = "<group>"; };
 		7E55DE3EFB5510AEE052A819 /* MyPatches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyPatches.swift; sourceTree = "<group>"; };
 		7F80A10FCED1D69CF853351C /* PasskeyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasskeyTests.swift; sourceTree = "<group>"; };
@@ -333,6 +348,7 @@
 		F7FC1A9FCF47E9E09B071ED4 /* Typography.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Typography.swift; sourceTree = "<group>"; };
 		F835B323C364F03960F9F85D /* QuiltAppearanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltAppearanceTests.swift; sourceTree = "<group>"; };
 		C107B0A5E1D24F6C9A3E7703 /* QuiltClothTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuiltClothTests.swift; sourceTree = "<group>"; };
+		E4C0B0A5E1D24F6C9A3E7701 /* HelpTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HelpTests.swift; sourceTree = "<group>"; };
 		E3B0B0A5E1D24F6C9A3E7701 /* RoomTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomTests.swift; sourceTree = "<group>"; };
 		E2D0B0A5E1D24F6C9A3E7701 /* PatchPeopleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchPeopleTests.swift; sourceTree = "<group>"; };
 		E1D0B0A5E1D24F6C9A3E7701 /* EventMarksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventMarksTests.swift; sourceTree = "<group>"; };
@@ -358,6 +374,7 @@
 				587985D49DFB8795E6ACE153 /* LinkFlowTests.swift */,
 				8A93A7F4161F9D4133FE2F81 /* MembershipV037Tests.swift */,
 				770179CED65BEF6BCBBF53DF /* NoticeboardFlowTests.swift */,
+				E4D0B0A5E1D24F6C9A3E7701 /* HelpFlowTests.swift */,
 				8B426E85FB2C93CDFF848BF1 /* PatchAdminFlowTests.swift */,
 				6160A019BB9243EBE3DFF875 /* PatchSettingsFlowTests.swift */,
 				9242AA5AF748B4CB13FB5D05 /* PeopleFlowTests.swift */,
@@ -435,6 +452,12 @@
 				5D86AEE1D626D1AB55DDD14F /* QuiltBrowser.swift */,
 				4510113B947EAF0DB94F046F /* QuiltCanvas.swift */,
 				C107B0A5E1D24F6C9A3E7701 /* QuiltCloth.swift */,
+				E4B0B0A5E1D24F6C9A3E7701 /* Feedback.swift */,
+				E4A0B0A5E1D24F6C9A3E7701 /* HelpPreviewData.swift */,
+				E3F0B0A5E1D24F6C9A3E7701 /* HelpGlimpse.swift */,
+				E3E0B0A5E1D24F6C9A3E7701 /* HelpRequestViews.swift */,
+				E3D0B0A5E1D24F6C9A3E7701 /* HelpDesk.swift */,
+				E3C0B0A5E1D24F6C9A3E7701 /* Help.swift */,
 				E3A0B0A5E1D24F6C9A3E7701 /* ProposalChanges.swift */,
 				E2F0B0A5E1D24F6C9A3E7701 /* ModerationLog.swift */,
 				E2E0B0A5E1D24F6C9A3E7701 /* Mentions.swift */,
@@ -513,6 +536,7 @@
 				57BBED3160F36AF651399B64 /* ProposalPostingTests.swift */,
 				F835B323C364F03960F9F85D /* QuiltAppearanceTests.swift */,
 				C107B0A5E1D24F6C9A3E7703 /* QuiltClothTests.swift */,
+				E4C0B0A5E1D24F6C9A3E7701 /* HelpTests.swift */,
 				E3B0B0A5E1D24F6C9A3E7701 /* RoomTests.swift */,
 				E2D0B0A5E1D24F6C9A3E7701 /* PatchPeopleTests.swift */,
 				E1D0B0A5E1D24F6C9A3E7701 /* EventMarksTests.swift */,
@@ -736,6 +760,12 @@
 				7CE788DB1C79AE2BD5D6C9E9 /* QuiltBrowser.swift in Sources */,
 				F29C25AADC39146B0395F955 /* QuiltCanvas.swift in Sources */,
 				C107B0A5E1D24F6C9A3E7702 /* QuiltCloth.swift in Sources */,
+				E4B0B0A5E1D24F6C9A3E7702 /* Feedback.swift in Sources */,
+				E4A0B0A5E1D24F6C9A3E7702 /* HelpPreviewData.swift in Sources */,
+				E3F0B0A5E1D24F6C9A3E7702 /* HelpGlimpse.swift in Sources */,
+				E3E0B0A5E1D24F6C9A3E7702 /* HelpRequestViews.swift in Sources */,
+				E3D0B0A5E1D24F6C9A3E7702 /* HelpDesk.swift in Sources */,
+				E3C0B0A5E1D24F6C9A3E7702 /* Help.swift in Sources */,
 				E3A0B0A5E1D24F6C9A3E7702 /* ProposalChanges.swift in Sources */,
 				E2F0B0A5E1D24F6C9A3E7702 /* ModerationLog.swift in Sources */,
 				E2E0B0A5E1D24F6C9A3E7702 /* Mentions.swift in Sources */,
@@ -802,6 +832,7 @@
 				E184457FE196CE187B2F54C4 /* ProposalPostingTests.swift in Sources */,
 				BFC63B0FDED62D38D285ECE7 /* QuiltAppearanceTests.swift in Sources */,
 				C107B0A5E1D24F6C9A3E7704 /* QuiltClothTests.swift in Sources */,
+				E4C0B0A5E1D24F6C9A3E7702 /* HelpTests.swift in Sources */,
 				E3B0B0A5E1D24F6C9A3E7702 /* RoomTests.swift in Sources */,
 				E2D0B0A5E1D24F6C9A3E7702 /* PatchPeopleTests.swift in Sources */,
 				E1D0B0A5E1D24F6C9A3E7702 /* EventMarksTests.swift in Sources */,
@@ -832,6 +863,7 @@
 				FC79E541FCD24B6AD55A0BF7 /* LinkFlowTests.swift in Sources */,
 				DED53BBF0F2F6F05B3252C8B /* MembershipV037Tests.swift in Sources */,
 				93813F222FEC1F017CE110D7 /* NoticeboardFlowTests.swift in Sources */,
+				E4D0B0A5E1D24F6C9A3E7702 /* HelpFlowTests.swift in Sources */,
 				861A005D76CD20C1C199DF2E /* PatchAdminFlowTests.swift in Sources */,
 				C1E32F3F90210261EAAE3915 /* PatchSettingsFlowTests.swift in Sources */,
 				E8D1E171B90A9FEB31B767FC /* PeopleFlowTests.swift in Sources */,

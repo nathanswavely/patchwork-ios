@@ -294,6 +294,11 @@ struct PatchResponse: Decodable {
     /// scoped to this one patch — reaches it (web ADR 2026-09-18). Only ever
     /// true on an unclaimed patch, where it turns a suggestion into a post.
     let viewerTrusted: Bool?
+    /// Whether the patch takes asks to volunteer, and its members' requests
+    /// for help (web v0.45.0). Absent on an older quilt, where neither door
+    /// is drawn.
+    var takesVolunteers: Bool? = nil
+    var takesRequests: Bool? = nil
     /// Banned, wherever this quilt said so. A banned reader is offered
     /// nothing at all, which is a fact about them rather than about the patch.
     var banned: Bool { isBanned ?? node.isBanned ?? false }

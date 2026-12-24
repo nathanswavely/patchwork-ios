@@ -25,6 +25,8 @@ struct PatchSheet: View {
     @State private var recordWithheld = false
     /// The newest few notices, read only for a member or an admin.
     @State private var noticeGlimpse: [Notice]?
+    /// What "Lend a hand" has for this reader, where it has anything.
+    @State private var help: HelpGlimpse?
     @State private var glimpsesAsked = false
     @State private var roomsAnswered = false
     @State private var error: String?
@@ -80,6 +82,16 @@ struct PatchSheet: View {
     private var showsNoticeboard: Bool {
         !isUnclaimed && session.me != nil && Noticeboard.inRoom(session.standing(for: patch.slug) ?? envelope?.standing)
     }
+    private var standing: Standing? { session.standing(for: patch.slug) ?? envelope?.standing }
+    /// "Lend a hand" for whoever is not in the patch yet: a yes there makes
+    /// them a member. Its people have the glimpse instead.
+    private var lendAHandDoor: Bool {
+        envelope?.takesVolunteers == true && !isUnclaimed && envelope?.banned != true && (patch.movedTo ?? "").isEmpty && !Noticeboard.inRoom(standing)
+    }
+    /// "Ask for a hand" is for the patch's own people, who may ask.
+    private var askForAHandDoor: Bool {
+        envelope?.takesRequests == true && !isUnclaimed && envelope?.banned != true && session.me != nil && Noticeboard.inRoom(standing)
+    }
     private func close() { session.docked = nil }
     var body: some View {
         NavigationStack {
@@ -122,7 +134,7 @@ struct PatchSheet: View {
         .onChange(of: detent) { _, now in if now == .large && !glimpsesAsked { Task { await loadGlimpses() } } }
         // Joining opens the room while the profile is up; leaving shuts it.
         .onChange(of: showsNoticeboard) { _, shown in
-            if !shown { noticeGlimpse = nil } else if glimpsesAsked { Task { await loadNoticeGlimpse() } }
+            if !shown { noticeGlimpse = nil; help = nil } else if glimpsesAsked { Task { await loadNoticeGlimpse(); await loadHelp() } }
         }
         .task { await load() }
         // Arriving from a sheet that made or set up this patch: what that
@@ -386,10 +398,12 @@ struct PatchSheet: View {
                 AIWorkPrompt(slug: patch.slug) { Task { await load() } }
             }
             if hasAbout { about }
+            if lendAHandDoor || askForAHandDoor { helpDoors }
             eventsGlimpse
             if showsMembers { membersGlimpse }
             if showsGovernance { governanceGlimpse }
             if showsNoticeboard { noticeboardGlimpse }
+            if showsNoticeboard, let help { HelpGlimpseSection(quilt: session.quilt, patch: patch, glimpse: help, close: close) { Task { await loadHelp() } } }
             VStack(alignment: .leading, spacing: 10) {
                 Divider()
                 Link(destination: api.webURL("patches/\(patch.slug)")) { Label("Visit patch website", systemImage: "safari") }.exitLink()
@@ -405,6 +419,29 @@ struct PatchSheet: View {
                 Button("Reload patch") { Task { await load() } }
             }
         }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 32)
+    }
+    private var helpDoors: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            if lendAHandDoor {
+                if session.me != nil {
+                    NavigationLink { LendAHandView(quilt: session.quilt, patch: patch, close: close) } label: {
+                        Label("Lend a hand", systemImage: "hand.raised").inkRow()
+                    }
+                    .accessibilityIdentifier("lendAHandDoor")
+                } else {
+                    Button { signingIn = true } label: { Label("Lend a hand", systemImage: "hand.raised").inkRow() }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("lendAHandDoor")
+                }
+            }
+            if askForAHandDoor {
+                NavigationLink { AskForAHandView(quilt: session.quilt, patch: patch, close: close) { Task { await loadHelp() } } } label: {
+                    Label("Ask for a hand", systemImage: "hand.wave").inkRow()
+                }
+                .accessibilityIdentifier("askForAHandDoor")
+            }
+        }
     }
     /// About says what this patch *is*, and the events under it read
     /// differently once you know. It needs no fetch, so it is the glimpse a
@@ -633,6 +670,15 @@ struct PatchSheet: View {
         }
         roomsAnswered = true
         await loadNoticeGlimpse()
+        await loadHelp()
+    }
+    /// Only for the patch's own people, and only where the quilt said this
+    /// patch has any of it.
+    private func loadHelp() async {
+        guard showsNoticeboard, envelope?.takesVolunteers != nil || envelope?.takesRequests != nil else { help = nil; return }
+        let read = await HelpGlimpse.load(api: api, patch: patch, asks: envelope?.takesRequests == true, zone: session.eventZone(for: patch))
+        guard !Task.isCancelled else { return }
+        help = read
     }
     /// One more request, and only for a reader the board is for.
     private func loadNoticeGlimpse() async {

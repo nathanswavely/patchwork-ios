@@ -171,10 +171,15 @@ struct LabelView: View {
     @ViewBuilder private func links(_ label: QuiltLabel) -> some View {
         let support = label.supportUrl.flatMap(webLink)
         let feedback = label.feedbackUrl.flatMap(webLink)
-        if support != nil || feedback != nil {
-            VStack(alignment: .leading, spacing: 10) {
-                if let support { Link(destination: support) { Label("Support this quilt", systemImage: "cup.and.saucer") }.exitLink() }
-                if let feedback { Link(destination: feedback) { Label("Send feedback", systemImage: "bubble.left.and.bubble.right") }.exitLink() }
+        VStack(alignment: .leading, spacing: 10) {
+            if let support { Link(destination: support) { Label("Support this quilt", systemImage: "cup.and.saucer") }.exitLink() }
+            NavigationLink { InfoPage.feedback.view } label: { Label(InfoPage.feedback.title, systemImage: InfoPage.feedback.symbol).inkRow() }
+                .accessibilityIdentifier("labelFeedback")
+            // The other way, said in public: usually an issue tracker.
+            if let feedback {
+                Link(destination: feedback) {
+                    Label("Say it in public at \(feedback.host() ?? "their site")", systemImage: "bubble.left.and.bubble.right")
+                }.exitLink()
             }
         }
     }
