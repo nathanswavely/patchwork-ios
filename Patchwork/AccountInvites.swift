@@ -97,6 +97,7 @@ struct InviteSheet: View {
     @State private var saved = false
     /// Who the new account is, held while its recovery codes are read.
     @State private var made: User?
+    @State private var joiningPatch = false
 
     /// Opened from a tapped invite link rather than the account menu: the
     /// link is already in hand, so the sheet checks it straight away.
@@ -147,6 +148,9 @@ struct InviteSheet: View {
         // The codes are the only way back in on a quilt with no mail: the
         // sheet is not let go of until they are saved.
         .interactiveDismissDisabled(busy || holdingCodes)
+        .quiltSheet(isPresented: $joiningPatch, onDismiss: { if session.patchWaiting { dismiss() } }) {
+            PatchInviteSheet(token: PatchInvites.token(link, quiltHost: session.quilt.url.host() ?? "") ?? "")
+        }
         .task { if arrived, step == .paste, session.me == nil { await check() } }
     }
 
@@ -279,6 +283,8 @@ struct InviteSheet: View {
     private func check() async {
         failure = nil
         dead = false
+        // The other kind of link: one that joins a patch.
+        if PatchInvites.token(link, quiltHost: session.quilt.url.host() ?? "") != nil { joiningPatch = true; return }
         switch InviteLink.parse(link, quiltHost: session.quilt.url.host() ?? "") {
         case .notALink: failure = InviteLink.notALinkSentence
         case .otherQuilt(let host): failure = InviteLink.otherQuiltSentence(host)

@@ -134,7 +134,7 @@ struct EditPatchSheet: View {
             guard node == nil else { return }
             do {
                 let answer: PatchResponse = try await session.api.get("nodes/\(slug)")
-                node = answer.node
+                node = answer.patch
             } catch APIError.unauthenticated {
                 session.signedOut()
                 dismiss()
@@ -310,7 +310,13 @@ struct PatchFormView: View {
                 .fieldStyle()
                 .accessibilityIdentifier("patchDescription")
         }
-        addressField
+        if draft.locations != nil {
+            field("Locations", hint: "None of them is the main one. The order is the one the patch’s page lists them in.") {
+                LocationsField(list: Binding(get: { draft.locations ?? [] }, set: { draft.locations = $0 }), center: fallbackCenter)
+            }
+        } else {
+            addressField
+        }
         if editing { timezoneField }
         field("Website") {
             TextField(text: $draft.website, prompt: Text(verbatim: "https://...")) { Text("Website") }
@@ -371,6 +377,14 @@ struct PatchFormView: View {
             policyField
             templateField
         }
+        Toggle(isOn: $draft.nonprofit) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("This is a nonprofit organization").font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
+                Text("Shown as a badge on this patch’s page.").font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+            }
+        }
+        .tint(Color.pwAccent)
+        .accessibilityIdentifier("patchNonprofit")
         // The declaration is the patch's, not the quilt's switch to ask:
         // it is asked whatever `ai_disclosure` says, as the web asks it.
         field(AIWork.question, hint: AIWork.hint) {
@@ -453,8 +467,9 @@ struct PatchFormView: View {
         }
         let placed = session.wholeQuilt.filter(\.isPlaced)
         guard !placed.isEmpty else { return nil }
-        return MapPoint(latitude: placed.map { $0.latitude ?? 0 }.reduce(0, +) / Double(placed.count),
-                        longitude: placed.map { $0.longitude ?? 0 }.reduce(0, +) / Double(placed.count))
+        let points = placed.flatMap(\.places).compactMap(\.point)
+        return MapPoint(latitude: points.map(\.latitude).reduce(0, +) / Double(points.count),
+                        longitude: points.map(\.longitude).reduce(0, +) / Double(points.count))
     }
 
     /// Fired when the field is left, never per keystroke: a map that
@@ -722,10 +737,14 @@ struct PatchFormView: View {
     private func saveEdit(zoneAnswer: String? = nil) async {
         guard case .edit(let slug, let original, let locked) = mode else { return }
         var body = draft.changes(from: original, appearanceLocked: locked)
-        if body.isEmpty { dismiss(); return }
-        body.timezoneEvents = zoneAnswer
+        let places = draft.locationChange(from: original)
+        if body.isEmpty && places == nil { dismiss(); return }
+        body.timezoneEvents = body.isEmpty ? nil : zoneAnswer
         do {
-            try await session.api.editPatch(slug: slug, body)
+            // The fields first: they are the half that may ask a question.
+            // The list is a whole-list PUT, so sending it again is harmless.
+            if !body.isEmpty { try await session.api.editPatch(slug: slug, body) }
+            if let places { try await session.api.setLocations(slug: slug, places) }
             await session.loadTree(refreshingWhole: true)
             session.adminChanged()
             onFinished(slug)

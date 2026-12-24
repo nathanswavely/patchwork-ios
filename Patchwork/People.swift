@@ -114,17 +114,19 @@ struct PersonMembership: Decodable, Identifiable, Hashable {
     var nodeName: String = ""
     var role: String = ""
     var joinedAt: String = ""
+    /// Their label in that patch, and never a power.
+    var label: String = ""
     var id: String { nodeId.isEmpty ? nodeSlug : nodeId }
 
     init(nodeId: String = "", nodeSlug: String = "", nodeName: String = "", role: String = "", joinedAt: String = "") {
         self.nodeId = nodeId; self.nodeSlug = nodeSlug; self.nodeName = nodeName; self.role = role; self.joinedAt = joinedAt
     }
-    private enum CodingKeys: String, CodingKey { case nodeId, nodeSlug, nodeName, role, joinedAt }
+    private enum CodingKeys: String, CodingKey { case nodeId, nodeSlug, nodeName, role, joinedAt, label = "title" }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func text(_ key: CodingKeys) -> String { ((try? c.decodeIfPresent(String.self, forKey: key)) ?? nil) ?? "" }
         nodeId = text(.nodeId); nodeSlug = text(.nodeSlug); nodeName = text(.nodeName)
-        role = text(.role); joinedAt = text(.joinedAt)
+        role = text(.role); joinedAt = text(.joinedAt); label = text(.label)
     }
     var title: String { nodeName.isEmpty ? nodeSlug : nodeName }
 }
@@ -283,5 +285,11 @@ extension View {
     /// ignored.
     func personDestination(_ username: Binding<String?>, quilt: Quilt, close: (() -> Void)? = nil) -> some View {
         navigationDestination(item: username) { PersonProfile(quilt: quilt, username: $0, close: close) }
+            // A mention in the text is a link to the same place.
+            .environment(\.openURL, OpenURLAction { url in
+                guard let person = Mentions.person(url, on: quilt.url) else { return .systemAction }
+                username.wrappedValue = person
+                return .handled
+            })
     }
 }

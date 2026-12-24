@@ -142,11 +142,18 @@ final class PatchSettingsFlowTests: XCTestCase {
 
     /// The map picker, opened low in the form, is scrolled into view above
     /// the pinned Save bar, so its button takes the tap without any help.
+    /// The form that still holds it is the one that makes a patch; the edit
+    /// form's places have a sheet of their own, tested below.
     func testTheMapPickerScrollsIntoViewAboveTheSaveBar() {
         let app = launch()
-        openDashboard(app)
-        openClub(app)
-        openEditForm(app)
+        app.buttons["Account"].tap()
+        let add = app.buttons["accountAddPatch"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        add.tap()
+        let run = app.buttons["forkRun"]
+        XCTAssertTrue(run.waitForExistence(timeout: 5))
+        run.tap()
+        XCTAssertTrue(app.staticTexts["patchFormHeading"].waitForExistence(timeout: 5))
         let put = app.buttons["putOnMap"]
         XCTAssertTrue(scroll(app, to: put))
         put.tap()
@@ -158,6 +165,33 @@ final class PatchSettingsFlowTests: XCTestCase {
         capture(app, "118 The picker in view")
         save.tap()
         XCTAssertTrue(app.descendants(matching: .any)["placedOnMap"].waitForExistence(timeout: 5))
+    }
+
+    /// A place added from the edit form is put on the map in its own sheet,
+    /// where the picker's button takes the tap without any help.
+    func testAnAdminAddsALocationAndPutsItOnTheMap() {
+        let app = launch()
+        openDashboard(app)
+        openClub(app)
+        openEditForm(app)
+        let add = app.buttons["addLocation"]
+        XCTAssertTrue(scroll(app, to: add))
+        add.tap()
+        let name = app.textFields["locationName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Screening room\n")
+        let map = app.buttons["locationMap"]
+        XCTAssertTrue(map.waitForExistence(timeout: 5))
+        map.tap()
+        let save = app.buttons["savePlacement"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertTrue(save.isHittable, "the picker's buttons are on the screen")
+        capture(app, "118b The picker in a location's sheet")
+        save.tap()
+        app.buttons["locationDone"].tap()
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "location-", "Screening room")).firstMatch
+        XCTAssertTrue(wait(row, label: "On the map"), "the form lists it, placed")
     }
 
     // MARK: Helpers

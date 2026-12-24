@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
+import SwiftUI
 import UIKit
 
-/// Name badges: the pill floating over a tile that names its patch, and
-/// nothing else (CONTEXT.md "Name badge"). Badges are pinned to their tiles
+/// Name badges: the pill floating over a tile that names its patch beside its
+/// motif (CONTEXT.md "Name badge"). Badges are pinned to their tiles
 /// and travel with the quilt; which tiles wear one is decided by zoom and
 /// tile size alone, over the whole quilt, so panning never changes the set.
 /// Where badges would crowd, the larger tile wins and the rest wait for a
@@ -40,6 +41,9 @@ enum QuiltBadges {
         let chromeX: CGFloat
         let chromeY: CGFloat
         let radius: CGFloat
+        /// The motif before the name: its side, and the space after it.
+        let motif: CGFloat
+        let motifGap: CGFloat
         init(size: CGFloat) {
             // The badge is the quilt's own label and is set in the quilt's
             // own face, as the web sets it (`--font`); SF Pro stands in only
@@ -50,6 +54,8 @@ enum QuiltBadges {
             chromeX = 2 * (0.4 * size).rounded() + 2
             chromeY = 2 * (0.2 * size).rounded() + 2
             radius = 0.5 * size
+            motif = (1.15 * size).rounded()
+            motifGap = (0.3 * size).rounded()
         }
         /// Caption-sized, following the reader's text size up to a bound the
         /// tiles can carry.
@@ -64,6 +70,10 @@ enum QuiltBadges {
         let id: String
         let name: String
         let rect: CGRect
+        /// The motif the badge carries, empty for none, and whether nobody
+        /// has claimed the patch, which the badge wears as a dashed edge.
+        var motif = ""
+        var unclaimed = false
     }
 
     struct Placement: Equatable {
@@ -71,6 +81,8 @@ enum QuiltBadges {
         let name: String
         let rect: CGRect
         let shape: Shape
+        var motif = ""
+        var unclaimed = false
     }
 
     /// Every shape one name can wear, shallowest first, measured once per name.
@@ -159,13 +171,14 @@ enum QuiltBadges {
             let relax = incumbent ? max(0, min(1, (screenPx - minPx) / (roomyPx - minPx))) : 0
             let owed = gap + (keepGap - gap) * relax
             for shape in shapes(candidate.name) {
-                let w = shape.textWidth + type.chromeX
+                let w = shape.textWidth + type.chromeX + (candidate.motif.isEmpty ? 0 : type.motif + type.motifGap)
                 let h = type.chromeY + CGFloat(shape.lines) * type.lineHeight
                 let box = CGRect(x: candidate.rect.midX - w / 2, y: candidate.rect.midY - h / 2, width: w, height: h)
                 let grown = box.insetBy(dx: -owed, dy: -owed)
                 if placed.collides(grown) { continue }
                 placed.insert(box)
-                out.append(Placement(id: candidate.id, name: candidate.name, rect: box, shape: shape))
+                out.append(Placement(id: candidate.id, name: candidate.name, rect: box, shape: shape,
+                                     motif: candidate.motif, unclaimed: candidate.unclaimed))
                 break
             }
         }
@@ -214,6 +227,8 @@ final class BadgeLayer: UIView {
     private var leaving: [String: BadgeView] = [:]
     private var spare: [BadgeView] = []
     private var held = Set<String>()
+    /// The tiles wearing a name at this zoom.
+    var named: Set<String> { held }
     private var type = QuiltBadges.Typeface.current()
     private lazy var measurer = QuiltBadges.Measurer(type: type)
     /// What is on screen, and the wider region whose badges exist as views.
@@ -277,7 +292,7 @@ final class BadgeLayer: UIView {
                 }
             }
             views[placement.id] = view
-            view.configure(name: placement.name, shape: placement.shape, type: type)
+            view.configure(placement, type: type)
             view.frame = placement.rect
         }
         for (id, view) in views where !wanted.contains(id) {
@@ -312,11 +327,14 @@ final class BadgeLayer: UIView {
     }
 }
 
-/// One frosted pill in the reader's own theme: the name, centred, balanced
-/// across the lines it was measured at, a hairline of thread around it.
+/// One frosted pill in the reader's own theme: the patch's motif and its
+/// name, balanced across the lines it was measured at, a hairline of thread
+/// around it. An unclaimed patch's edge is dashed instead.
 final class BadgeView: UIView {
     private let label = UILabel()
-    private var lines = 1
+    private let motif = UIImageView()
+    private let edge = CAShapeLayer()
+    private var unclaimed = false
 
     private let frost = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
 
@@ -336,19 +354,24 @@ final class BadgeView: UIView {
         addSubview(frost)
         backgroundColor = .clear
         frost.contentView.backgroundColor = QuiltInk.labelBackground
-        layer.borderWidth = 1
+        edge.fillColor = nil
+        edge.lineWidth = 1
+        motif.contentMode = .scaleAspectFit
+        motif.tintColor = UIColor(Color.pwTextMuted)
         label.textAlignment = .center
         label.lineBreakMode = .byTruncatingTail
         label.textColor = QuiltInk.labelText
         label.isAccessibilityElement = false
         addSubview(label)
+        addSubview(motif)
+        layer.addSublayer(edge)
         isAccessibilityElement = false
         applyTheme()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(name: String, shape: QuiltBadges.Shape, type: QuiltBadges.Typeface) {
-        lines = shape.lines
+    func configure(_ placement: QuiltBadges.Placement, type: QuiltBadges.Typeface) {
+        let name = placement.name, shape = placement.shape
         label.numberOfLines = shape.lines
         layer.cornerRadius = type.radius
         let paragraph = NSMutableParagraphStyle()
@@ -359,11 +382,31 @@ final class BadgeView: UIView {
         if label.text != name || label.font != type.font {
             label.attributedText = NSAttributedString(string: name, attributes: [.font: type.font, .paragraphStyle: paragraph, .foregroundColor: QuiltInk.labelText])
         }
-        label.frame = CGRect(x: type.chromeX / 2, y: type.chromeY / 2, width: shape.textWidth, height: CGFloat(shape.lines) * type.lineHeight)
+        let height = CGFloat(shape.lines) * type.lineHeight + type.chromeY
+        var textX = type.chromeX / 2
+        motif.isHidden = placement.motif.isEmpty
+        if !motif.isHidden {
+            motif.image = Motifs.image(placement.motif)?.withRenderingMode(.alwaysTemplate)
+            motif.frame = CGRect(x: textX, y: (height - type.motif) / 2, width: type.motif, height: type.motif)
+            textX += type.motif + type.motifGap
+        }
+        unclaimed = placement.unclaimed
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edge.path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: placement.rect.size).insetBy(dx: 0.5, dy: 0.5),
+                                 cornerRadius: type.radius - 0.5).cgPath
+        edge.lineDashPattern = unclaimed ? [3, 3] : nil
+        CATransaction.commit()
+        applyTheme()
+        label.frame = CGRect(x: textX, y: type.chromeY / 2, width: shape.textWidth, height: CGFloat(shape.lines) * type.lineHeight)
     }
 
     private func applyTheme() {
-        layer.borderColor = QuiltInk.thread.resolvedColor(with: traitCollection).cgColor
+        let color = unclaimed ? UIColor(Color.pwTextMuted) : QuiltInk.thread
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edge.strokeColor = color.resolvedColor(with: traitCollection).cgColor
+        CATransaction.commit()
     }
     // The border is a dynamic colour resolved by hand, so a change of
     // appearance resolves it again.

@@ -131,6 +131,10 @@ struct Patch: Decodable, Identifiable, Hashable {
     let latitude: Double?
     let longitude: Double?
     let eventCount: Int?
+    /// The events that size a tile: a repeating event counted once, however
+    /// many dates it has (web ADR 2026-12-20). Absent on an older quilt,
+    /// where every date counts as it did before.
+    let sizingEventCount: Int?
     let upcomingEventCount: Int?
     let isUnclaimed: Bool?
     let status: String?
@@ -179,6 +183,13 @@ struct Patch: Decodable, Identifiable, Hashable {
     /// since the profile draws no patch image.
     var aiUse: String? = nil
     var imageAi: String? = nil
+    /// Every place the patch is, in its admins' order; absent on an older
+    /// quilt, where `places` reads the one on the patch (`PatchLocations`).
+    var locations: [PatchLocation]? = nil
+    /// Self-declared, a badge on its page and nothing more.
+    var nonprofit: Bool? = nil
+    /// Sizing activity in member-equivalents, for the quilt and the map alike.
+    var activity: Int { (memberCount ?? 0) + (sizingEventCount ?? eventCount ?? 0) + (followerCount ?? 0) / 3 }
     var communityListing: Bool { isUnclaimed == true || status == "unclaimed" }
 }
 
@@ -262,6 +273,14 @@ struct Affinity: Decodable, Hashable {
 /// facts the head has to wear (web ADR 037, ADR 042).
 struct PatchResponse: Decodable {
     let node: Patch
+    /// Sent beside the node rather than on it.
+    var locations: [PatchLocation]? = nil
+    /// The node with its locations on it, which is what every page keeps.
+    var patch: Patch {
+        var copy = node
+        copy.locations = locations ?? node.locations
+        return copy
+    }
     let isUnclaimed: Bool?
     let liningStatus: String?
     /// The reader's own relation to this patch. A quilt is free to put these
@@ -275,6 +294,11 @@ struct PatchResponse: Decodable {
     /// scoped to this one patch — reaches it (web ADR 2026-09-18). Only ever
     /// true on an unclaimed patch, where it turns a suggestion into a post.
     let viewerTrusted: Bool?
+    /// Whether the patch takes asks to volunteer, and its members' requests
+    /// for help (web v0.45.0). Absent on an older quilt, where neither door
+    /// is drawn.
+    var takesVolunteers: Bool? = nil
+    var takesRequests: Bool? = nil
     /// Banned, wherever this quilt said so. A banned reader is offered
     /// nothing at all, which is a fact about them rather than about the patch.
     var banned: Bool { isBanned ?? node.isBanned ?? false }
@@ -331,7 +355,30 @@ struct PatchworkEvent: Decodable, Identifiable, Hashable {
     /// `generated`, or nil for unanswered). Only `generated` is shown.
     var aiUse: String? = nil
     var imageAi: String? = nil
+    /// When the event was called off, or nil while it is on (web ADR
+    /// 2026-12-23). The row stays in every list and says so. `$cancelledAt`
+    /// is whether the quilt said either way: one too old to know the mark
+    /// sends no key, and is offered no control for it.
+    @Stated var cancelledAt: String? = nil
+    /// `paid`, or nil for unsaid — which never means free (web ADR
+    /// 2026-12-09), so nothing here may read it that way.
+    var admission: String? = nil
+    /// The reader's own mark, and — for the event's hosts only — how many
+    /// people have made one. Never a name (web ADR 2026-12-08).
+    var viewerGoing: Bool? = nil
+    var goingCount: Int? = nil
+    /// The series a date still follows and its rule, on the detail; a list
+    /// row carries only how often (web ADRs 2026-12-04 and 2026-12-09).
+    var seriesId: String? = nil
+    var `repeat`: RepeatRule? = nil
+    var repeats: EventRepeats? = nil
+    /// The confirmed co-hosts as a list row names them.
+    var coHosts: [EventCoHost]? = nil
+    /// Whether the reader edits this event because the patch that holds it
+    /// gave their co-hosting patch the pen (web ADR 2026-10-19).
+    var viewerCoEdits: Bool? = nil
 
+    var cancelled: Bool { cancelledAt?.isEmpty == false }
     var date: Date? { Self.parseDate(startsAt) }
     var endDate: Date? { endsAt.flatMap(Self.parseDate) }
     static func parseDate(_ value: String) -> Date? {
@@ -429,6 +476,30 @@ struct PatchworkEvent: Decodable, Identifiable, Hashable {
     }
 }
 
+/// An optional field that remembers whether the server sent its key at all.
+/// `null` and absent decode alike everywhere else; here absent means the
+/// quilt runs a build from before the field existed.
+@propertyWrapper
+struct Stated<Value: Decodable & Hashable>: Decodable, Hashable {
+    var wrappedValue: Value?
+    private(set) var projectedValue = false
+    init(wrappedValue: Value?) { self.wrappedValue = wrappedValue }
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        wrappedValue = container.decodeNil() ? nil : try container.decode(Value.self)
+        projectedValue = true
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// What a synthesized `init(from:)` calls for a `@Stated` field, so an
+    /// absent key is an unstated nil rather than an error.
+    func decode<Value>(_ type: Stated<Value>.Type, forKey key: Key) throws -> Stated<Value> {
+        guard contains(key) else { return Stated(wrappedValue: nil) }
+        return try Stated(from: superDecoder(forKey: key))
+    }
+}
+
 /// A patch's presence on another patch's event, once both sides agreed.
 struct EventLink: Decodable, Identifiable, Hashable {
     let id: String
@@ -437,6 +508,17 @@ struct EventLink: Decodable, Identifiable, Hashable {
     let nodeSlug: String?
     let nodeStatus: String?
     let status: String?
+    /// Which side asked: `owner` or `linked`. The other side confirms.
+    var initiatedBy: String? = nil
+    /// Stated only to the two sides of the link.
+    var canEdit: Bool? = nil
+    var name: String { nodeName ?? nodeSlug ?? "A patch" }
+}
+
+/// A co-host as a list row carries it: a name and where it goes.
+struct EventCoHost: Decodable, Hashable {
+    let name: String
+    let slug: String
 }
 
 /// A display-only doorway to a patch on another quilt.
@@ -507,6 +589,19 @@ struct PatchMember: Decodable, Identifiable, Hashable {
     /// removal vote a ban an admin placed while it runs belongs to.
     var bannedUntil: String? = nil
     var interimProposalId: String? = nil
+    /// Set when `displayName` is a name they go by in this patch alone (web
+    /// ADR 2026-12-08), and the label its admins gave them, which is a word
+    /// and never a power (web issue 551).
+    var patchName: String? = nil
+    var title: String? = nil
+    var titleDeclined: Bool? = nil
+    /// "@handle · Treasurer", under the name where there is either.
+    var aside: String? {
+        var parts: [String] = []
+        if patchName?.isEmpty == false, let username, !username.isEmpty { parts.append("@\(username)") }
+        if let title, !title.isEmpty { parts.append(title) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
     /// The name as the API gives it: whichever of the two the person filled in.
     var name: String {
         let display = (displayName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -644,6 +739,8 @@ struct GovernanceAdmin: Decodable, Identifiable, Hashable {
 /// not shown is *held*, not vacant: three states, never two.
 struct GovernanceSeat: Decodable, Identifiable, Hashable {
     let id: String
+    /// The chair's own label, which outlives whoever sits in it.
+    var title: String? = nil
     let username: String?
     let displayName: String?
     let termEndsAt: String?
@@ -848,6 +945,10 @@ struct Proposal: Decodable, Identifiable, Hashable {
     /// Why the voter list is or is not names, for this reader: `shown`,
     /// `after_close`, `withdrawn`, `room_only` or `never` (a removal only).
     var voterNames: String? = nil
+    /// What happens next, on a settled one, and whether the reader may add
+    /// to it (`ProposalChanges.swift`).
+    var outcomes: [OutcomeNote]? = nil
+    var canAddOutcome: Bool? = nil
     var isSenseCheck: Bool {
         switch senseCheck {
         case .row, .detail: return true
@@ -1036,6 +1137,8 @@ struct GovernanceRecordEntry: Decodable, Identifiable, Hashable {
     var enteredInError: Bool? = nil
     /// On a seat added or removed: how many seats the council had after it.
     var seats: Int? = nil
+    /// The latest standing note on what happens next.
+    var note: String? = nil
     var id: String { "\(kind)|\(at ?? "")|\(title)|\(outcome ?? "")" }
     var struck: Bool { enteredInError == true }
     /// Said under a struck entry, in words and not only by the line through
@@ -1158,6 +1261,8 @@ enum AtprotoHandle {
 
 /// The person the session cookie names (`auth/me`, and the answer to both
 /// sign-in posts). `email` is served only to the account that owns it.
+struct TrustedPatch: Decodable, Hashable { let slug: String; let name: String? }
+
 struct User: Decodable, Hashable, Identifiable {
     let id: String
     let username: String
@@ -1185,6 +1290,8 @@ struct User: Decodable, Hashable, Identifiable {
     /// suggestion from somebody holding it joins the quilt at once rather
     /// than waiting for an admin.
     var trustedContributor: Bool? = nil
+    /// The unclaimed patches a per-patch grant reaches.
+    var trustedPatches: [TrustedPatch]? = nil
     /// Set while the account is suspended (web v0.43.0). `auth/me` carries
     /// it; the sign-in answers do not, which is why a sign-in reads
     /// `auth/me` before it believes anything.

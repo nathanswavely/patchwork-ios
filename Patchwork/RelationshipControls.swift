@@ -87,6 +87,7 @@ struct RelationshipControl: View {
     @State private var note: String?
     @State private var refused = false
     @State private var joining = false
+    @State private var managing = false
     private var onCover: Bool { placement == .cover }
 
     private var standing: Standing? { session.standing(for: patch.slug) ?? known ?? Standing.from(node: patch) }
@@ -112,6 +113,7 @@ struct RelationshipControl: View {
                 }
             }
             .padding(.top, 2)
+            .quiltSheet(isPresented: $managing, onDismiss: { Task { await reload() } }) { YouInPatchSheet(slug: patch.slug) }
             .quiltSheet(isPresented: $joining) {
                 // The sheet waits for the server rather than closing on the
                 // tap: whichever of the two answers comes back is the one the
@@ -190,6 +192,11 @@ struct RelationshipControl: View {
     /// The standing held, and its one exit.
     private func standingMark(_ role: MembershipRole) -> some View {
         mark(role.mark, symbol: role.symbol, id: "relationshipControl") {
+            // Everything the reader controls about themselves here.
+            Button { managing = true } label: {
+                Label(role == .follower ? "Notifications" : "You in this patch", systemImage: role == .follower ? "bell" : "person.text.rectangle")
+            }
+            .accessibilityIdentifier("youInPatch")
             Button(role: .destructive) {
                 act { role == .follower ? try await session.unfollow(patch.slug) : try await session.leave(patch.slug) }
             } label: {

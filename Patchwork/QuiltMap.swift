@@ -38,7 +38,7 @@ struct QuiltMap: View {
     @State private var showAll = 0
     @State private var crowd: [Patch] = []
 
-    private var located: [Patch] { patches.filter(\.isPlaced) }
+    private var located: [MapPin] { patches.flatMap(MapPin.of) }
 
     var body: some View {
         if !quiltHasLocations {
@@ -46,7 +46,7 @@ struct QuiltMap: View {
                                    description: Text("These patches haven’t shared map coordinates."))
         } else {
             GeometryReader { geo in
-                PatchMapView(patches: located,
+                PatchMapView(pins: located,
                              look: "\(colorMode)|\(tagMotifs.count)",
                              tagMotifs: tagMotifs,
                              docked: docked,
@@ -102,17 +102,30 @@ struct QuiltMap: View {
 
 extension Patch {
     /// Has a usable point on the map.
-    var isPlaced: Bool {
-        guard let latitude, let longitude else { return false }
-        return (-90...90).contains(latitude) && (-180...180).contains(longitude)
+    var isPlaced: Bool { places.contains { $0.point != nil } }
+}
+
+/// One marker the map draws: a patch, standing at one of its locations (web
+/// `mapPinsOf`). It opens the patch wherever it stands, and its own id tells
+/// two pins of one patch apart.
+struct MapPin: Identifiable {
+    let id: String
+    var patch: Patch
+    let coordinate: CLLocationCoordinate2D
+    static func of(_ patch: Patch) -> [MapPin] {
+        patch.places.enumerated().compactMap { index, place in
+            guard let point = place.point else { return nil }
+            let key = (place.id ?? "").isEmpty ? String(index) : place.id!
+            return MapPin(id: "\(patch.id):\(key)", patch: patch,
+                          coordinate: CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude))
+        }
     }
-    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude ?? 0, longitude: longitude ?? 0) }
 }
 
 // MARK: - The MapKit view
 
 private struct PatchMapView: UIViewRepresentable {
-    let patches: [Patch]
+    let pins: [MapPin]
     let look: String
     let tagMotifs: [String: String]
     let docked: String?
@@ -159,8 +172,8 @@ private struct PatchMapView: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, MKMapViewDelegate {
         weak var map: PaperMapView?
         private var parent: PatchMapView?
-        private var byID: [String: Patch] = [:]
-        private var order: [Patch] = []
+        private var byID: [String: MapPin] = [:]
+        private var order: [MapPin] = []
         private var lone: [String: PatchAnnotation] = [:]
         private var clusters: [String: ClusterAnnotation] = [:]
         private var slots: [String: MapPlacement.Slot] = [:]
@@ -178,8 +191,8 @@ private struct PatchMapView: UIViewRepresentable {
             parent = next
             guard let map else { return }
             if first { showAllSeen = next.showAll }
-            order = next.patches
-            byID = Dictionary(next.patches.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            order = next.pins
+            byID = Dictionary(next.pins.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             if look != next.look {
                 look = next.look
                 map.removeAnnotations(map.annotations)
@@ -244,8 +257,10 @@ private struct PatchMapView: UIViewRepresentable {
         /// A preview is a sheet over the map's foot; a pin it would cover is
         /// lifted above it, the way Maps keeps a chosen place in sight.
         private func keepClearOfSheet(_ id: String) {
-            guard let map, let patch = byID[id], lone[id] != nil else { return }
-            let p = map.convert(patch.coordinate, toPointTo: map)
+            guard let map else { return }
+            // Of a patch in several places, one already in sight is enough.
+            let points = order.filter { $0.patch.id == id && lone[$0.id] != nil }.map { map.convert($0.coordinate, toPointTo: map) }
+            guard let p = points.first(where: map.bounds.contains) ?? points.first else { return }
             let sheetTop = map.bounds.height - 360
             guard p.y > sheetTop || p.y < (parent?.insets.top ?? 0) + 40 else { return }
             let target = CGPoint(x: map.bounds.midX, y: map.bounds.midY + (p.y - max(sheetTop * 0.55, 140)))
@@ -263,15 +278,15 @@ private struct PatchMapView: UIViewRepresentable {
         private func regroup() {
             guard let map, fitted, map.bounds.width > 0 else { report(offscreen: 0); return }
             var at: [String: CGPoint] = [:]
-            for patch in order { at[patch.id] = map.convert(patch.coordinate, toPointTo: map) }
-            let points = order.map { MapPlacement.Point(id: $0.id, activity: MapPlacement.activity($0), at: at[$0.id]!) }
+            for pin in order { at[pin.id] = map.convert(pin.coordinate, toPointTo: map) }
+            let points = order.map { MapPlacement.Point(id: $0.id, activity: MapPlacement.activity($0.patch), at: at[$0.id]!) }
             let groups = MapPlacement.cluster(points)
             func centre(_ group: MapPlacement.Group) -> CGPoint {
                 let pts = group.members.compactMap { at[$0] }
                 return CGPoint(x: pts.map(\.x).reduce(0, +) / CGFloat(pts.count), y: pts.map(\.y).reduce(0, +) / CGFloat(pts.count))
             }
             let font = PatchPinView.nameFont
-            slots = MapPlacement.names(for: groups, at: centre, size: { [byID] in PatchPinView.nameSize(byID[$0]?.name ?? "", font: font) },
+            slots = MapPlacement.names(for: groups, at: centre, size: { [byID] in PatchPinView.nameSize(byID[$0]?.patch.name ?? "", font: font) },
                                        incumbents: Set(slots.keys), visible: visible)
 
             // Diff rather than rebuild: a marker that stays a marker keeps
@@ -285,9 +300,16 @@ private struct PatchMapView: UIViewRepresentable {
             goneClusters.keys.forEach { clusters[$0] = nil }
             var added: [MKAnnotation] = []
             for id in wantLone {
-                guard let patch = byID[id] else { continue }
-                if let existing = lone[id] { existing.patch = patch; continue }
-                let annotation = PatchAnnotation(patch)
+                guard let pin = byID[id] else { continue }
+                if let existing = lone[id] {
+                    // A marker moved in Patch Settings is a new marker.
+                    if existing.pin.coordinate.latitude == pin.coordinate.latitude, existing.pin.coordinate.longitude == pin.coordinate.longitude {
+                        existing.pin = pin
+                        continue
+                    }
+                    map.removeAnnotation(existing)
+                }
+                let annotation = PatchAnnotation(pin)
                 lone[id] = annotation
                 added.append(annotation)
             }
@@ -301,16 +323,17 @@ private struct PatchMapView: UIViewRepresentable {
             for (id, annotation) in lone { (map.view(for: annotation) as? PatchPinView).map { dress($0, id: id) } }
 
             let seen = order.filter { at[$0.id].map(visible.contains) ?? false }.count
-            report(offscreen: seen == 0 ? order.count : 0)
+            report(offscreen: seen == 0 ? Set(order.map(\.patch.id)).count : 0)
         }
 
         private func dress(_ view: PatchPinView, id: String) {
-            guard let map, let patch = byID[id] else { return }
-            let previewing = docked == id
+            guard let map, let pin = byID[id] else { return }
+            let patch = pin.patch
+            let previewing = docked == patch.id
             var slot = slots[id]
             // A tapped marker's name is shown whether or not it won a place.
             if slot == nil && previewing {
-                let p = map.convert(patch.coordinate, toPointTo: map)
+                let p = map.convert(pin.coordinate, toPointTo: map)
                 slot = MapPlacement.revealed(at: p, size: PatchPinView.nameSize(patch.name, font: PatchPinView.nameFont), visible: visible)
             }
             view.dress(patch: patch, tagMotifs: parent?.tagMotifs ?? [:], slot: slot, previewing: previewing)
@@ -329,7 +352,7 @@ private struct PatchMapView: UIViewRepresentable {
             guard let map, let parent else { return }
             if let pin = annotation as? PatchAnnotation {
                 lastClusterTap = nil
-                parent.open(pin.patch)
+                parent.open(pin.pin.patch)
                 return
             }
             guard let cluster = annotation as? ClusterAnnotation else { return }
@@ -338,7 +361,11 @@ private struct PatchMapView: UIViewRepresentable {
             // list instead of a zoom that changes nothing.
             if lastClusterTap == cluster.key || cluster.spread < 8 {
                 lastClusterTap = nil
-                parent.crowd(cluster.members.sorted { MapPlacement.activity($0) > MapPlacement.activity($1) })
+                // Two pins of one patch are one row, and a pile of one patch
+                // has nothing to choose between.
+                let patches = Dictionary(cluster.members.map { ($0.patch.id, $0.patch) }, uniquingKeysWith: { a, _ in a }).values
+                if patches.count == 1, let only = patches.first { parent.open(only); return }
+                parent.crowd(patches.sorted { MapPlacement.activity($0) > MapPlacement.activity($1) })
                 return
             }
             lastClusterTap = cluster.key
@@ -353,7 +380,7 @@ private struct PatchMapView: UIViewRepresentable {
             if let pin = annotation as? PatchAnnotation {
                 let view = mapView.dequeueReusableAnnotationView(withIdentifier: PatchPinView.reuse, for: pin) as! PatchPinView
                 view.onTap = { [weak self, weak pin] in if let pin { self?.tapped(pin) } }
-                dress(view, id: pin.patch.id)
+                dress(view, id: pin.pin.id)
                 return view
             }
             if let cluster = annotation as? ClusterAnnotation {
@@ -412,23 +439,23 @@ final class PaperMapView: MKMapView {
 // MARK: - Annotations
 
 private final class PatchAnnotation: NSObject, MKAnnotation {
-    var patch: Patch
+    var pin: MapPin
     let coordinate: CLLocationCoordinate2D
-    init(_ patch: Patch) { self.patch = patch; coordinate = patch.coordinate }
-    var title: String? { patch.name }
+    init(_ pin: MapPin) { self.pin = pin; coordinate = pin.coordinate }
+    var title: String? { pin.patch.name }
 }
 
 private final class ClusterAnnotation: NSObject, MKAnnotation {
     let key: String
-    let members: [Patch]
+    let members: [MapPin]
     /// A cluster sits at its members' mean.
     let coordinate: CLLocationCoordinate2D
-    init(key: String, members: [Patch]) {
+    init(key: String, members: [MapPin]) {
         self.key = key
         self.members = members
         let n = Double(max(members.count, 1))
-        coordinate = CLLocationCoordinate2D(latitude: members.map { $0.latitude ?? 0 }.reduce(0, +) / n,
-                                            longitude: members.map { $0.longitude ?? 0 }.reduce(0, +) / n)
+        coordinate = CLLocationCoordinate2D(latitude: members.map(\.coordinate.latitude).reduce(0, +) / n,
+                                            longitude: members.map(\.coordinate.longitude).reduce(0, +) / n)
     }
     /// The widest distance between two members, in metres.
     var spread: CLLocationDistance {
@@ -632,7 +659,7 @@ private final class PatchClusterView: MKAnnotationView {
         disc.frame = bounds
         disc.image = Self.disc(count)
         layer.shadowPath = UIBezierPath(ovalIn: bounds).cgPath
-        accessibilityLabel = "\(count) patches: " + cluster.members.map(\.name).joined(separator: ", ")
+        accessibilityLabel = "\(count) patches: " + cluster.members.map(\.patch.name).joined(separator: ", ")
         accessibilityHint = cluster.spread < 8 ? "Lists them" : "Zooms in to them"
     }
 

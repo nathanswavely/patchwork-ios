@@ -148,6 +148,7 @@ struct PatchCalendar: View {
         .quiltSheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
             if case .form(let right) = door {
                 EventFormSheet(patch: node, right: right, unclaimed: envelope?.isUnclaimed ?? node.communityListing,
+                               trusted: envelope?.viewerTrusted == true,
                                zone: session.eventZone(for: node),
                                followersAllowed: node.followerPermissions?.events != false) { event in
                     posted = event
@@ -196,13 +197,7 @@ struct PatchCalendar: View {
     }
     private func row(_ event: PatchworkEvent) -> some View {
         NavigationLink { EventDetail(quilt: quilt, initial: event, close: close) } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(event.title).font(Font.pw.headline).foregroundStyle(Color.pwText)
-                Text(event.dateLabel).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
-                if let location = event.location, !location.isEmpty {
-                    Text(location).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted).lineLimit(1)
-                }
-            }.padding(.vertical, 5)
+            EventRow(event: event, on: patch.slug)
         }.accessibilityIdentifier("calendarRow")
     }
     private func loadUpcoming(after: String? = nil) async {

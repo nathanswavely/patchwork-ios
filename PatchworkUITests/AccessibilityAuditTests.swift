@@ -532,8 +532,11 @@ final class AccessibilityAuditTests: XCTestCase {
         audit(app, "Members, as an admin")
         app.buttons["membersInvite"].tap()
         try need(app.navigationBars["Invite a member"])
-        try need(app.buttons["inviteRescind-ivy"])
+        try need(app.buttons["inviteLinkMake"])
         audit(app, "Invite a member")
+        // Under the invite link and the emailed invitations.
+        try reach(app, app.buttons["inviteRescind-ivy"])
+        audit(app, "Invite a member, the invitations out", scrolled: true)
         back(app)
         app.buttons["membersBanned"].tap()
         try need(app.navigationBars["Banned"])

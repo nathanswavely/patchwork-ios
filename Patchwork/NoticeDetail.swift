@@ -29,6 +29,11 @@ struct NoticeDetailView: View {
     @State private var slug = ""
     @State private var mayEdit = false
     @State private var mayManage = false
+    @State private var mayPin = false
+    /// Writing a proposal that starts from this notice's words.
+    @State private var proposing: ProposalStart?
+    /// What a reaction is being put on or taken off: its path and emoji.
+    @State private var reacting: Set<String> = []
     /// The server's 404: taken down, or a room this reader is not in.
     @State private var gone = false
     @State private var error: String?
@@ -82,6 +87,7 @@ struct NoticeDetailView: View {
                             .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("noticeStatus")
+                            .id(StatusLine.id)
                     }
                 }
                 article
@@ -101,6 +107,7 @@ struct NoticeDetailView: View {
             }.listRows()
         }
         .groundedList()
+        .scrollsToStatus(status)
         .navigationTitle("Notice").navigationBarTitleDisplayMode(.inline)
         .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
         .scrollDismissesKeyboard(.interactively)
@@ -124,6 +131,7 @@ struct NoticeDetailView: View {
         .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
         .blockSheet($blocking, reporting: $reporting, api: api)
         .personDestination($person, quilt: quilt, close: close)
+        .startsProposal($proposing, quilt: quilt, close: close)
         .task { await load(); await loadReplies() }
         .refreshable { await load(); await loadReplies() }
         // A block or an unblock: the server answers this reader's notice and
@@ -181,8 +189,9 @@ struct NoticeDetailView: View {
                     }
                 }
                 if AIUse.generated(notice.aiUse) { MadeWithAITag() }
-                if notice.membersTold || !notice.repliesOpen {
+                if notice.membersTold || !notice.repliesOpen || notice.pinned {
                     ActsRow(spacing: 8) {
+                        if notice.pinned { NoticePill(text: "pinned").accessibilityIdentifier("noticePinned") }
                         if notice.membersTold { NoticePill(text: "members told") }
                         if !notice.repliesOpen { NoticePill(text: "replies off").accessibilityIdentifier("repliesOffPill") }
                     }
@@ -192,10 +201,13 @@ struct NoticeDetailView: View {
             .padding(.vertical, 4)
             if let image = notice.image { picture(image) }
             if !notice.body.isEmpty {
-                MarkdownText(source: notice.body, base: quilt.url, hardBreaks: true)
+                MarkdownText(source: notice.body, base: quilt.url, hardBreaks: true, mentions: notice.mentions ?? [])
                     .foregroundStyle(Color.pwText)
                     .textSelection(.enabled)
                     .padding(.vertical, 4)
+            }
+            if notice.reactions != nil {
+                chips(notice.reactions, on: "notices/\(notice.id)") { loadedNotice?.reactions = $0 }
             }
         }
     }
@@ -232,8 +244,18 @@ struct NoticeDetailView: View {
         let editable = mayEdit && !hidden
         let canReport = Noticeboard.canReport(authorId: notice.authorId, me: meID) && (!hidden || mayManage)
         let canBlock = Blocking.canBlock(authorId: notice.authorId, username: notice.authorUsername, hidden: hidden, me: meID)
-        if editable || mayManage || canReport || canBlock {
+        if editable || mayManage || mayPin || canReport || canBlock {
             Section {
+                // Only the author's own: somebody else's members-only words
+                // are not theirs to carry into a proposal that may be public.
+                if editable, ProposalPosting.mayPropose(signedIn: meID != nil, standing: standing) {
+                    act("Propose this", symbol: "arrow.up.doc", id: "noticePropose") {
+                        proposing = ProposalStart(slug: slug, title: notice.title, body: notice.body, origin: .notice)
+                    }
+                }
+                if mayPin {
+                    act(notice.pinned ? "Unpin" : "Pin to the top", symbol: notice.pinned ? "pin.slash" : "pin", id: "noticePin") { pin(!notice.pinned) }
+                }
                 if editable {
                     act("Edit", symbol: "pencil", id: "noticeEdit") { editing = true }
                 }
@@ -348,8 +370,13 @@ struct NoticeDetailView: View {
                 Spacer(minLength: 8)
                 Text(NotificationTime.ago(reply.createdAt)).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
             }
-            MarkdownText(source: reply.body, base: quilt.url, hardBreaks: true)
+            MarkdownText(source: reply.body, base: quilt.url, hardBreaks: true, mentions: reply.mentions ?? [])
                 .foregroundStyle(Color.pwText)
+            if reply.reactions != nil {
+                chips(reply.reactions, on: "replies/\(reply.id)") { fresh in
+                    if let index = replies.firstIndex(where: { $0.id == reply.id }) { replies[index].reactions = fresh }
+                }
+            }
             let canRemove = Noticeboard.canRemove(reply, me: meID, standing: standing)
             let canReport = Noticeboard.canReport(authorId: reply.authorId, me: meID)
             let canBlock = Blocking.canBlock(authorId: reply.authorId, username: reply.authorUsername, hidden: false, me: meID)
@@ -393,6 +420,7 @@ struct NoticeDetailView: View {
                 .fieldStyle()
                 .focused($typing)
                 .accessibilityIdentifier("noticeReplyField")
+            MentionSuggestions(text: $draft, slug: slug.isEmpty ? nil : slug, api: api)
             HStack {
                 Spacer(minLength: 0)
                 Button(action: sendReply) {
@@ -479,6 +507,28 @@ struct NoticeDetailView: View {
         }
     }
 
+    private func chips(_ reactions: [Reaction]?, on path: String, keep: @escaping ([Reaction]) -> Void) -> some View {
+        ReactionChips(reactions: reactions, canReact: meID != nil, busy: { reacting.contains(path + $0) }) { chip in
+            let key = path + chip.emoji
+            guard !reacting.contains(key) else { return }
+            reacting.insert(key)
+            manageFailure = nil
+            Task {
+                defer { reacting.remove(key) }
+                do { keep(try await api.react(on: path, emoji: chip.emoji, taking: chip.me)) }
+                catch APIError.unauthenticated { session.signedOut() }
+                catch { manageFailure = ProposalDetailView.sentence(error, fallback: "That reaction did not go through.") }
+            }
+        }
+    }
+
+    private func pin(_ pinned: Bool) {
+        manage(fallback: pinned ? "Could not pin the notice." : "Could not unpin the notice.") {
+            loadedNotice = try await api.pin(notice: notice.id, pinned)
+            status = pinned ? "Notice pinned" : "Notice unpinned"
+        }
+    }
+
     private func takeDown() {
         manage(fallback: "Could not take the notice down.") {
             try await api.takeDown(notice: notice.id)
@@ -512,6 +562,7 @@ struct NoticeDetailView: View {
             slug = answer.nodeSlug
             mayEdit = answer.mayEdit
             mayManage = answer.mayManage
+            mayPin = answer.mayPin
             gone = false
             error = nil
         } catch APIError.unauthenticated {

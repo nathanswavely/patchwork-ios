@@ -48,14 +48,31 @@ enum EventPosting {
         // A patch that has moved takes no suggestions from outside (web ADR
         // 090); its own members and admins still post, because the old home
         // stays a record and a record can be corrected.
-        if hasMoved && !isMemberOrAdmin { return .none }
+        // The grant is something the patch gave, so it sits on the members'
+        // side of that line (web ADR 2026-12-07).
+        if hasMoved && !isMemberOrAdmin && !viewerTrusted { return .none }
         if isUnclaimed {
             if viewerTrusted { return .direct }
             return submissionsEnabled ? .suggest : .none
         }
-        if isMemberOrAdmin { return .direct }
+        if isMemberOrAdmin || viewerTrusted { return .direct }
         if !submissionsEnabled { return .none }
         return acceptSuggestions ? .suggest : .none
+    }
+
+    /// Whether a new event here may be made to repeat (`seriesEditable`): the
+    /// patch's members and admins, and whoever holds its grant. The quilt's
+    /// admin adds a date to somebody else's calendar but stands no rule on
+    /// it, except on a patch nobody runs. A suggestion is one date.
+    static func mayRepeat(isInstanceAdmin: Bool, viewerTrusted: Bool, isUnclaimed: Bool, standing: Standing?) -> Bool {
+        if isUnclaimed { return isInstanceAdmin || viewerTrusted }
+        return isMemberOrAdmin(standing) || viewerTrusted
+    }
+
+    /// Posting on the patch's grant and nothing else: outside the room, so
+    /// the event is public and no other tier is offered.
+    static func onGrant(isInstanceAdmin: Bool, viewerTrusted: Bool, isUnclaimed: Bool, standing: Standing?) -> Bool {
+        viewerTrusted && !isUnclaimed && !isInstanceAdmin && !isMemberOrAdmin(standing)
     }
 
     /// A member or an admin — not a follower, and not a request nobody has
@@ -234,7 +251,7 @@ enum EventTier: String, CaseIterable, Identifiable {
 /// optional field here, and an absent `visibility` is what a suggestion
 /// sends, because a suggestion is public whatever it asks for (web ADR 026).
 /// No `timezone` field exists at all — an event inherits its patch's zone —
-/// and no `recurrence`, which the server refuses.
+/// and no `recurrence`, which the server refuses: `repeat` is the rule.
 struct EventBody: Encodable, Equatable {
     var nodeId: String
     var title: String
@@ -251,10 +268,13 @@ struct EventBody: Encodable, Equatable {
     /// the image's whenever there is no image.
     var aiUse: String? = nil
     var imageAi: String? = nil
+    /// `paid`, or left out for unsaid.
+    var admission: String? = nil
+    var `repeat`: RepeatRule? = nil
     private enum CodingKeys: String, CodingKey {
         case nodeId = "node_id", title, description, location, startsAt = "starts_at", endsAt = "ends_at"
         case eventUrl = "event_url", imageUrl = "image_url", imageAlt = "image_alt", visibility
-        case aiUse = "ai_use", imageAi = "image_ai"
+        case aiUse = "ai_use", imageAi = "image_ai", admission, `repeat`
     }
 }
 
@@ -273,6 +293,9 @@ struct EventDraft: Equatable {
     /// The two AI answers, unanswered until somebody picks one.
     var aiUse: AIUse?
     var imageAI: AIUse?
+    var paid = false
+    var repeats = RepeatDraft()
+    var coHosts: [CoHostRow] = []
 
     init(start: Date) {
         startsAt = start
@@ -306,7 +329,7 @@ struct EventDraft: Equatable {
 
     /// Fields trimmed, empties left out, the end only where there is one,
     /// and a tier only where the reader is posting directly.
-    func body(nodeId: String, direct: Bool, ai: AIDisclosure) -> EventBody {
+    func body(nodeId: String, direct: Bool, ai: AIDisclosure, rule: RepeatRule? = nil) -> EventBody {
         func value(_ text: String) -> String? {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed
@@ -326,7 +349,9 @@ struct EventDraft: Equatable {
             imageAlt: image == nil ? nil : value(imageAlt),
             visibility: direct ? tier.rawValue : nil,
             aiUse: ai.sent(aiUse),
-            imageAi: image == nil ? nil : ai.sent(imageAI)
+            imageAi: image == nil ? nil : ai.sent(imageAI),
+            admission: paid ? "paid" : nil,
+            repeat: rule
         )
     }
 }

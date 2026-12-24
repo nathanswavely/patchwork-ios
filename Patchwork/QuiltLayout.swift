@@ -19,7 +19,7 @@ enum QuiltLayout {
     }
     static func pack(_ patches: [Patch], affinity: [Affinity], sizes: [String: Int] = [:]) -> [Tile] {
         guard !patches.isEmpty else { return [] }
-        let activity = patches.map { ($0.memberCount ?? 0) + ($0.eventCount ?? 0) + ($0.followerCount ?? 0) / 3 }
+        let activity = patches.map(\.activity)
         let ranked = activity.sorted(by: >)
         var ideal = activity.map { value -> Int in
             let rank = ranked.firstIndex(of: value)!

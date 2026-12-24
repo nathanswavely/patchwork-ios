@@ -368,7 +368,7 @@ final class BrowsingTests: XCTestCase {
 
         app.buttons["eventRow"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Event"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["eventHost"].exists, "the host patch is a door")
+        XCTAssertTrue(app.descendants(matching: .any)["eventHost"].exists, "the host patch is a door")
         capture(app, "11 Event detail")
         // The flyer, the map and the actions sit below the fold, and a List
         // builds its rows as they come into view.

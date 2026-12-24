@@ -176,6 +176,25 @@ struct LaunchLens: Equatable {
     /// a blocked person wrote folds away (or comes back) wherever it shows.
     @Published private(set) var blockEpoch = 0
     func blocksChanged() { blockEpoch += 1 }
+    /// The patches whose events the reader muted in the whole-quilt Events
+    /// list, or nil where nobody is signed in or the quilt is too old to
+    /// know — and then no control for it is drawn.
+    @Published private(set) var mutedPatches: [MutedPatch]?
+    func isMuted(_ id: String) -> Bool { mutedPatches?.contains { $0.nodeId == id } ?? false }
+    /// Mute a patch's events, or stop. The lists that read it ask again.
+    func setMuted(_ muted: Bool, id: String, slug: String, name: String) async throws {
+        do {
+            if muted { try await api.muteEvents(node: id) } else { try await api.unmuteEvents(node: id) }
+        } catch APIError.unauthenticated { signedOut(); return }
+        var list = (mutedPatches ?? []).filter { $0.nodeId != id }
+        if muted { list.insert(MutedPatch(nodeId: id, slug: slug, name: name), at: 0) }
+        mutedPatches = list
+        eventsChanged()
+    }
+    func refreshMuted() async {
+        guard me != nil else { mutedPatches = nil; return }
+        mutedPatches = try? await api.mutedPatches()
+    }
     /// Whether what is on screen is what was kept from the last launch
     /// (QuiltKeep) rather than what the quilt has said this time.
     private var drawnFromKeep = false
@@ -325,7 +344,7 @@ struct LaunchLens: Equatable {
     /// always did.
     func refreshAccount() async {
         guard api.hasSession() else {
-            me = nil; suspendedAccount = nil; memberships = []; scope = .whole
+            me = nil; suspendedAccount = nil; memberships = []; mutedPatches = nil; scope = .whole
             _ = launchLens.accountRead(nil)
             return
         }
@@ -335,6 +354,7 @@ struct LaunchLens: Equatable {
             me = user
             if let lens = launchLens.accountRead(user) { scope = lens }
             await refreshMemberships()
+            await refreshMuted()
             await refreshUnread()
             startUnreadPoll()
         }
@@ -361,6 +381,7 @@ struct LaunchLens: Equatable {
             if hold(account) { return }
             me = account
             await refreshMemberships()
+            await refreshMuted()
             // A refusal on the way may have shown the account is suspended
             // after all, and then there is nobody to welcome.
             guard me != nil else { return }
@@ -391,6 +412,7 @@ struct LaunchLens: Equatable {
         scope = .whole
         memberships = []
         invitations = []
+        mutedPatches = nil
         welcoming = false
         unread = UnreadTally.cleared
         stopUnreadPoll()
@@ -512,6 +534,16 @@ struct LaunchLens: Equatable {
     /// Where the reader stands with one patch, or nowhere.
     func standing(for slug: String) -> Standing? { Self.standing(in: memberships, for: slug) }
 
+    /// The role marks the quilt wears, by slug. My Quilt wears none: every
+    /// tile on it is there because of a relationship, so a mark would say
+    /// nothing.
+    var quiltRoles: [String: MembershipRole] {
+        guard scope == .whole else { return [:] }
+        return memberships.reduce(into: [:]) { roles, row in
+            if case let .active(role)? = row.standing, let slug = row.nodeSlug { roles[slug] = role }
+        }
+    }
+
     /// The same lookup as a value, so the index can be read without a quilt.
     nonisolated static func standing(in rows: [Membership], for slug: String) -> Standing? {
         rows.first { $0.nodeSlug == slug }?.standing
@@ -575,7 +607,7 @@ struct LaunchLens: Equatable {
     /// fetched first, so a private patch the reader is in still opens.
     func open(slug: String) async {
         if let patch = patches.first(where: { $0.slug == slug }) ?? wholeQuilt.first(where: { $0.slug == slug }) { docked = patch; return }
-        if let response: PatchResponse = try? await api.get("nodes/\(slug)") { docked = response.node }
+        if let response: PatchResponse = try? await api.get("nodes/\(slug)") { docked = response.patch }
     }
 
     /// A patch asked for again from inside its own docked profile — a person

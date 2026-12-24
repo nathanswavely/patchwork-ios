@@ -33,7 +33,15 @@ final class ProposalFlowTests: XCTestCase {
         let title = app.textFields["proposalTitle"]
         title.tap()
         title.typeText("Tape for the loom")
+        // With the keyboard up the description can sit behind the pinned act
+        // at the foot, which would take the tap and send the proposal.
         let body = app.textFields["proposalBody"]
+        let foot = app.buttons["proposalFormSubmit"]
+        for _ in 0..<4 where body.frame.maxY > foot.frame.minY - 8 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18)))
+        }
+        XCTAssertLessThan(body.frame.maxY, foot.frame.minY, "the description comes up clear of the act")
         body.tap()
         body.typeText("We keep running out of **masking** tape.")
         app.segmentedControls["proposalWritePreview"].buttons["Preview"].tap()

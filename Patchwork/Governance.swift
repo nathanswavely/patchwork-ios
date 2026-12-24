@@ -87,6 +87,7 @@ struct ProposalComment: Decodable, Identifiable, Hashable {
     var parentId: String? = nil
     var replies: [ProposalComment]? = nil
     var reactions: [Reaction]? = nil
+    var mentions: [Mention]? = nil
     /// The reader has blocked the author: the body is withheld, and the
     /// comment keeps its place and its replies.
     var hiddenByBlock: Bool? = nil

@@ -54,7 +54,8 @@ struct RemotePatchView: View {
                     Section {
                         ForEach(events) { event in
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(event.title).font(Font.pw.headline).foregroundStyle(Color.pwText)
+                                Text(event.title).font(Font.pw.headline).foregroundStyle(Color.pwText).calledOff(event.cancelled)
+                                if event.cancelled { CancelledPill() }
                                 Text(event.shortDateLabel).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                                 if let location = event.location, !location.isEmpty {
                                     Text(location).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted).lineLimit(1)
@@ -106,7 +107,7 @@ struct RemotePatchView: View {
         defer { loading = false }
         do {
             let response: PatchResponse = try await api.get("nodes/\(slug)")
-            patch = response.node
+            patch = response.patch
         } catch {
             if !Task.isCancelled {
                 self.error = "Couldn’t reach this patch. Its quilt may be unreachable, or may not allow browsing from other quilts."

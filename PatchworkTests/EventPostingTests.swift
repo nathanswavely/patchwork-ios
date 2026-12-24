@@ -73,17 +73,17 @@ final class EventPostingTests: XCTestCase {
     func testAMovedPatchKeepsItsOwnAndRefusesStrangers() {
         XCTAssertEqual(EventPosting.right(signedIn: true, acceptSuggestions: true, hasMoved: true), .none)
         XCTAssertEqual(EventPosting.right(signedIn: true, isUnclaimed: true, hasMoved: true), .none)
-        XCTAssertEqual(EventPosting.right(signedIn: true, viewerTrusted: true, isUnclaimed: true, hasMoved: true), .none,
-                       "trust is not membership, and the web's rule reaches the move before it reaches trust")
+        XCTAssertEqual(EventPosting.right(signedIn: true, viewerTrusted: true, isUnclaimed: true, hasMoved: true), .direct,
+                       "the grant is something the patch gave, so it sits on the members' side")
         XCTAssertEqual(EventPosting.right(signedIn: true, isMemberOrAdmin: true, hasMoved: true), .direct)
         XCTAssertEqual(EventPosting.right(signedIn: true, isInstanceAdmin: true, hasMoved: true), .direct)
     }
 
-    /// Trust reaches only unclaimed patches: on an active one a trusted
-    /// contributor is a stranger like any other.
-    func testTrustIsWorthNothingOnAClaimedPatch() {
-        XCTAssertEqual(EventPosting.right(signedIn: true, viewerTrusted: true, acceptSuggestions: true), .suggest)
-        XCTAssertEqual(EventPosting.right(signedIn: true, viewerTrusted: true, acceptSuggestions: false), .none)
+    /// On a claimed patch the grant is that patch's own admins' to give, and
+    /// it posts directly (web ADR 2026-12-07).
+    func testAClaimedPatchsOwnGrantPostsDirectly() {
+        XCTAssertEqual(EventPosting.right(signedIn: true, viewerTrusted: true, acceptSuggestions: true), .direct)
+        XCTAssertEqual(EventPosting.right(signedIn: true, viewerTrusted: true, acceptSuggestions: false), .direct)
     }
 
     func testTheDoorsWords() {

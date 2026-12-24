@@ -25,6 +25,8 @@ struct PatchSheet: View {
     @State private var recordWithheld = false
     /// The newest few notices, read only for a member or an admin.
     @State private var noticeGlimpse: [Notice]?
+    /// What "Lend a hand" has for this reader, where it has anything.
+    @State private var help: HelpGlimpse?
     @State private var glimpsesAsked = false
     @State private var roomsAnswered = false
     @State private var error: String?
@@ -49,7 +51,7 @@ struct PatchSheet: View {
     /// How much of the first glimpse shows under the head at rest: enough for
     /// its rule, its title and a line of it, cut off. The cut is the invitation.
     private let peek: CGFloat = 96
-    private var patch: Patch { envelope?.node ?? initial }
+    private var patch: Patch { envelope?.patch ?? initial }
     private var api: PatchworkAPI { session.api }
     /// The envelope's word, with the tree row's as the first frame's answer.
     private var isUnclaimed: Bool { envelope?.isUnclaimed ?? patch.communityListing }
@@ -59,7 +61,7 @@ struct PatchSheet: View {
     private var atprotoHandle: String? { AtprotoHandle.from(patch.did) }
     private var patchLinks: [PatchLink] { patch.links ?? [] }
     private var hasAbout: Bool {
-        !(patch.website ?? "").isEmpty || !patchLinks.isEmpty || !(patch.address ?? "").isEmpty || atprotoHandle != nil
+        !(patch.website ?? "").isEmpty || !patchLinks.isEmpty || patch.places.contains { !($0.address ?? "").isEmpty || !($0.label ?? "").isEmpty } || atprotoHandle != nil
     }
     /// A withheld roster collapses the glimpse rather than showing an empty
     /// one (web ADR 095): the door it would be is the members screen, and
@@ -81,6 +83,16 @@ struct PatchSheet: View {
     private var showsNoticeboard: Bool {
         !isUnclaimed && session.me != nil && Noticeboard.inRoom(session.standing(for: patch.slug) ?? envelope?.standing)
     }
+    private var standing: Standing? { session.standing(for: patch.slug) ?? envelope?.standing }
+    /// "Lend a hand" for whoever is not in the patch yet: a yes there makes
+    /// them a member. Its people have the glimpse instead.
+    private var lendAHandDoor: Bool {
+        envelope?.takesVolunteers == true && !isUnclaimed && envelope?.banned != true && (patch.movedTo ?? "").isEmpty && !Noticeboard.inRoom(standing)
+    }
+    /// "Ask for a hand" is for the patch's own people, who may ask.
+    private var askForAHandDoor: Bool {
+        envelope?.takesRequests == true && !isUnclaimed && envelope?.banned != true && session.me != nil && Noticeboard.inRoom(standing)
+    }
     private func close() { session.docked = nil }
     var body: some View {
         NavigationStack {
@@ -100,7 +112,7 @@ struct PatchSheet: View {
         }
         .quiltSheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
             if case .form(let right) = eventDoor {
-                EventFormSheet(patch: patch, right: right, unclaimed: isUnclaimed, zone: session.eventZone(for: patch),
+                EventFormSheet(patch: patch, right: right, unclaimed: isUnclaimed, trusted: envelope?.viewerTrusted == true, zone: session.eventZone(for: patch),
                                followersAllowed: patch.followerPermissions?.events != false) { event in
                     posted = event
                     // The glimpse and the head's count are the quilt's again.
@@ -124,7 +136,7 @@ struct PatchSheet: View {
         .onChange(of: detent) { _, now in if now == .large && !glimpsesAsked { Task { await loadGlimpses() } } }
         // Joining opens the room while the profile is up; leaving shuts it.
         .onChange(of: showsNoticeboard) { _, shown in
-            if !shown { noticeGlimpse = nil } else if glimpsesAsked { Task { await loadNoticeGlimpse() } }
+            if !shown { noticeGlimpse = nil; help = nil } else if glimpsesAsked { Task { await loadNoticeGlimpse(); await loadHelp() } }
         }
         .task { await load() }
         // Arriving from a sheet that made or set up this patch: what that
@@ -276,6 +288,15 @@ struct PatchSheet: View {
             }
             Link(destination: api.webURL("patches/\(patch.slug)")) { Label("Visit patch website", systemImage: "safari") }
             ShareLink(item: api.webURL("patches/\(patch.slug)")) { Label("Share", systemImage: "square.and.arrow.up") }
+            // The reader's own Events list and nothing else (web ADR
+            // 2026-12-17); offered once the quilt has said what is muted.
+            if session.me != nil, session.mutedPatches != nil {
+                let muted = session.isMuted(patch.id)
+                Button { toggleMute(muted) } label: {
+                    Label(muted ? "Unmute events" : "Mute events", systemImage: muted ? "bell" : "bell.slash")
+                }
+                .accessibilityIdentifier("muteEvents")
+            }
             // Signed in, and not to a patch's own admin, as on the web.
             if session.me != nil && !PatchAdmin.runs(session.standing(for: patch.slug)) {
                 Button { reporting = ReportTarget(kind: .patch, id: patch.id, subject: patch.name) } label: { Label("Report", systemImage: "flag") }
@@ -293,10 +314,26 @@ struct PatchSheet: View {
         .accessibilityLabel("More")
         .accessibilityIdentifier("profileOverflow")
     }
+    private func toggleMute(_ muted: Bool) {
+        Task {
+            do {
+                try await session.setMuted(!muted, id: patch.id, slug: patch.slug, name: patch.name)
+                feedback = RelationshipFeedback(text: muted ? "Events unmuted" : "Events muted in the Events list. They stay on this page and in My Quilt.", refused: false)
+            } catch {
+                feedback = RelationshipFeedback(text: ProposalDetailView.sentence(error, fallback: "Could not change this"), refused: true)
+            }
+        }
+    }
     /// State is worn in the head, never disguised as an action. Each of these
     /// is a fact about the patch; the one door among them is claiming a
     /// listing nobody runs, which follows the fact it answers.
     @ViewBuilder private var notices: some View {
+        if patch.nonprofit == true {
+            Text("Nonprofit").chipFace()
+                .accessibilityHint(isUnclaimed ? "Whoever added this listing says it is a nonprofit organization."
+                                               : "This patch’s admins say it is a nonprofit organization.")
+                .accessibilityIdentifier("nonprofit")
+        }
         if patch.aiWork == true { AIWorkChip() }
         if let moved {
             VStack(alignment: .leading, spacing: 6) {
@@ -368,10 +405,12 @@ struct PatchSheet: View {
                 AIWorkPrompt(slug: patch.slug) { Task { await load() } }
             }
             if hasAbout { about }
+            if lendAHandDoor || askForAHandDoor { helpDoors }
             eventsGlimpse
             if showsMembers { membersGlimpse }
             if showsGovernance { governanceGlimpse }
             if showsNoticeboard { noticeboardGlimpse }
+            if showsNoticeboard, let help { HelpGlimpseSection(quilt: session.quilt, patch: patch, glimpse: help, close: close) { Task { await loadHelp() } } }
             VStack(alignment: .leading, spacing: 10) {
                 Divider()
                 Link(destination: api.webURL("patches/\(patch.slug)")) { Label("Visit patch website", systemImage: "safari") }.exitLink()
@@ -388,6 +427,29 @@ struct PatchSheet: View {
             }
         }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 32)
     }
+    private var helpDoors: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            if lendAHandDoor {
+                if session.me != nil {
+                    NavigationLink { LendAHandView(quilt: session.quilt, patch: patch, close: close) } label: {
+                        Label("Lend a hand", systemImage: "hand.raised").inkRow()
+                    }
+                    .accessibilityIdentifier("lendAHandDoor")
+                } else {
+                    Button { signingIn = true } label: { Label("Lend a hand", systemImage: "hand.raised").inkRow() }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("lendAHandDoor")
+                }
+            }
+            if askForAHandDoor {
+                NavigationLink { AskForAHandView(quilt: session.quilt, patch: patch, close: close) { Task { await loadHelp() } } } label: {
+                    Label("Ask for a hand", systemImage: "hand.wave").inkRow()
+                }
+                .accessibilityIdentifier("askForAHandDoor")
+            }
+        }
+    }
     /// About says what this patch *is*, and the events under it read
     /// differently once you know. It needs no fetch, so it is the glimpse a
     /// sheet at rest can show whole.
@@ -403,10 +465,7 @@ struct PatchSheet: View {
                     Link(destination: url) { Label(linkLabel(link), systemImage: "arrow.up.forward") }.exitLink()
                 }
             }
-            if let address = patch.address, !address.isEmpty {
-                Label(address, systemImage: "mappin.and.ellipse").fixedSize(horizontal: false, vertical: true)
-                if let url = mapsURL { Link("Get directions", destination: url).exitLink() }
-            }
+            PatchPlacesList(places: patch.places)
             if let handle = atprotoHandle {
                 // Past tense on purpose (web ADR 062): the binding was checked
                 // once, when the claim was verified, and nothing re-checks it.
@@ -427,7 +486,8 @@ struct PatchSheet: View {
                 ForEach(events.prefix(3)) { event in
                     NavigationLink { EventDetail(quilt: session.quilt, initial: event, close: close) } label: {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(event.title).foregroundStyle(Color.pwText)
+                            Text(event.title).foregroundStyle(Color.pwText).calledOff(event.cancelled)
+                            if event.cancelled { CancelledPill() }
                             Text(event.dateLabel).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.accessibilityIdentifier("eventRow")
@@ -464,12 +524,12 @@ struct PatchSheet: View {
                     ForEach(roster.members.prefix(4)) { member in
                         if let handle = People.door(member.username) {
                             NavigationLink { PersonProfile(quilt: session.quilt, username: handle, close: close) } label: {
-                                PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role)
+                                PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role, detail: member.aside)
                                     .foregroundStyle(Color.pwText)
                             }
                             .accessibilityIdentifier("memberChip")
                         } else {
-                            PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role)
+                            PersonRow(name: member.name, initial: member.initial, avatar: member.avatar, role: member.role, detail: member.aside)
                                 .accessibilityIdentifier("memberChip")
                         }
                     }
@@ -578,11 +638,6 @@ struct PatchSheet: View {
         let trimmed = other.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? (url.host() ?? link.url) : trimmed
     }
-    private var mapsURL: URL? {
-        var parts = URLComponents(string: "https://maps.apple.com/")!
-        parts.queryItems = [URLQueryItem(name: "daddr", value: patch.address)]
-        return parts.url
-    }
     private func load() async {
         error = nil
         do { envelope = try await api.get("nodes/\(initial.slug)") }
@@ -622,6 +677,15 @@ struct PatchSheet: View {
         }
         roomsAnswered = true
         await loadNoticeGlimpse()
+        await loadHelp()
+    }
+    /// Only for the patch's own people, and only where the quilt said this
+    /// patch has any of it.
+    private func loadHelp() async {
+        guard showsNoticeboard, envelope?.takesVolunteers != nil || envelope?.takesRequests != nil else { help = nil; return }
+        let read = await HelpGlimpse.load(api: api, patch: patch, asks: envelope?.takesRequests == true, zone: session.eventZone(for: patch))
+        guard !Task.isCancelled else { return }
+        help = read
     }
     /// One more request, and only for a reader the board is for.
     private func loadNoticeGlimpse() async {

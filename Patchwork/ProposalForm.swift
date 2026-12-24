@@ -38,6 +38,11 @@ struct ProposalFormSheet: View {
     /// The person a removal opened from their row in the members list is
     /// about: the form opens as a removal naming them.
     var removalTarget: String? = nil
+    /// The quilt keeps sense checks. An older one would open a real vote
+    /// for the same request, so there it is not offered.
+    var asksSense = false
+    /// The words this one opens with, from a notice or a sense check.
+    var start: ProposalStart? = nil
     /// The proposal as the server made it.
     let onDone: (Proposal) -> Void
 
@@ -53,19 +58,23 @@ struct ProposalFormSheet: View {
     @State private var suggestedTitle = ""
 
     init(slug: String, rules: GovernanceRules?, seats: [GovernanceSeat] = [], nextContestOpens: String? = nil,
-         isPatchAdmin: Bool, removalTarget: String? = nil, onDone: @escaping (Proposal) -> Void) {
+         isPatchAdmin: Bool, removalTarget: String? = nil, asksSense: Bool = false, start: ProposalStart? = nil,
+         onDone: @escaping (Proposal) -> Void) {
         self.slug = slug
         self.rules = rules
         self.seats = seats
         self.nextContestOpens = nextContestOpens
         self.isPatchAdmin = isPatchAdmin
         self.removalTarget = removalTarget
+        self.asksSense = asksSense
+        self.start = start
         self.onDone = onDone
         var draft = ProposalDraft(durationHours: ProposalPosting.defaultDuration(rules))
         if let removalTarget, PatchAdmin.removalByVote(rules) {
             draft.kind = .removal
             draft.removalTargetID = removalTarget
         }
+        if let start { draft.title = start.title; draft.body = start.body }
         _draft = State(initialValue: draft)
     }
 
@@ -95,15 +104,22 @@ struct ProposalFormSheet: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .accessibilityAddTraits(.isHeader)
                                 .accessibilityIdentifier("proposalFormHeading")
-                            if !interim, let note = ProposalPosting.outcomeNote(outcome) {
+                            if let start {
+                                Text(start.note)
+                                    .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("proposalStartNote")
+                            }
+                            if !interim, !draft.senseCheck, let note = ProposalPosting.outcomeNote(outcome) {
                                 Text(note)
                                     .font(Font.pw.body).foregroundStyle(Color.pwTextMuted)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .accessibilityIdentifier("proposalFormNote")
                             }
                         }
+                        if asksSense { purposeField }
                         field("Title") {
-                            TextField("What should happen?", text: $draft.title, axis: .vertical)
+                            TextField(draft.senseCheck ? "What are you asking?" : "What should happen?", text: $draft.title, axis: .vertical)
                                 .lineLimit(1...3)
                                 .textInputAutocapitalization(.sentences)
                                 .fieldStyle()
@@ -111,22 +127,18 @@ struct ProposalFormSheet: View {
                         }
                         field("Description") {
                             MarkdownComposer(text: $draft.body, title: "Description",
-                                             placeholder: "Explain it and why it matters. Use **bold**, *italic*, and - lists.",
+                                             placeholder: draft.senseCheck
+                                                ? "What you are asking and why. Use **bold**, *italic*, and - lists."
+                                                : "Explain it and why it matters. Use **bold**, *italic*, and - lists.",
                                              base: session.quilt.url, segmentsID: "proposalWritePreview",
                                              fieldID: "proposalBody", previewID: "proposalPreview")
                         }
-                        typeField
-                        if draft.kind == .membership && mayNominate { nomineeField }
-                        if draft.kind == .removal && mayRemove { removalField }
-                        if let note = ProposalPosting.councilNote(rules: rules, seats: seats, isPatchAdmin: isPatchAdmin, nextContestOpens: nextContestOpens) {
-                            Text(note).font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                        if !draft.senseCheck { proposalFields }
+                        if draft.senseCheck || (ProposalPosting.asksDuration(outcome) && !interim) { durationField }
+                        if !draft.senseCheck {
+                            WebsiteOnlyNote(text: ProposalPosting.documentsNote)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("proposalCouncilNote")
                         }
-                        if chooses { decisionField }
-                        if ProposalPosting.asksDuration(outcome) && !interim { durationField }
-                        WebsiteOnlyNote(text: ProposalPosting.documentsNote)
-                            .fixedSize(horizontal: false, vertical: true)
                         if ai.asks {
                             field(AIUseQuestion.title, required: ai == .required) {
                                 AIUseQuestion(mode: ai, answer: $draft.aiUse)
@@ -165,6 +177,37 @@ struct ProposalFormSheet: View {
     }
 
     // MARK: The fields
+
+    /// A proposal, or a question that decides nothing (web ADR 2026-12-07).
+    /// Its own choice over the types, since none of them applies to it.
+    private var purposeField: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Picker("Proposal or sense check", selection: $draft.senseCheck) {
+                Text("Proposal").tag(false)
+                Text("Sense check").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("proposalPurpose")
+            if draft.senseCheck {
+                Text("Ask what people think. Nothing is decided.")
+                    .font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                    .accessibilityIdentifier("proposalSenseNote")
+            }
+        }
+    }
+
+    /// What a proposal is, who it is about, and how it is decided.
+    @ViewBuilder private var proposalFields: some View {
+        typeField
+        if draft.kind == .membership && mayNominate { nomineeField }
+        if draft.kind == .removal && mayRemove { removalField }
+        if let note = ProposalPosting.councilNote(rules: rules, seats: seats, isPatchAdmin: isPatchAdmin, nextContestOpens: nextContestOpens) {
+            Text(note).font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("proposalCouncilNote")
+        }
+        if chooses { decisionField }
+    }
 
     private var typeField: some View {
         field("Type") {
@@ -300,7 +343,7 @@ struct ProposalFormSheet: View {
     }
 
     private var durationField: some View {
-        field(ProposalPosting.durationLabel(outcome), hint: ProposalPosting.durationHint(rules)) {
+        field(draft.senseCheck ? "How long to ask" : ProposalPosting.durationLabel(outcome), hint: ProposalPosting.durationHint(rules)) {
             VoteWindowPicker(outcome: outcome, rules: rules, hours: $draft.durationHours)
         }
     }
@@ -318,7 +361,7 @@ struct ProposalFormSheet: View {
 
     private var foot: some View {
         Button(action: submit) {
-            Text(ProposalPosting.submitLabel(outcome, busy: busy)).font(Font.pw.headline)
+            Text(ProposalPosting.submitLabel(outcome, busy: busy, senseCheck: draft.senseCheck)).font(Font.pw.headline)
                 .frame(maxWidth: .infinity, minHeight: 28)
                 .foregroundStyle(ready ? Color.pwOnAccent : Color.pwTextMuted)
         }

@@ -43,6 +43,12 @@ struct Notice: Decodable, Identifiable, Hashable {
     /// image, only who wrote it and where it sits (web ADR "a block is the
     /// reader's, not the room's").
     var hiddenByBlock: Bool = false
+    /// Set while an admin has it pinned to the top of the board.
+    var pinnedAt: String? = nil
+    /// Nil on a quilt whose notices take none.
+    var reactions: [Reaction]? = nil
+    var mentions: [Mention]? = nil
+    var pinned: Bool { !(pinnedAt ?? "").isEmpty }
 
     init(id: String, nodeId: String = "", authorId: String = "", title: String = "", body: String = "",
          imageUrl: String = "", imageAlt: String = "", repliesOpen: Bool = true, membersTold: Bool = false,
@@ -57,6 +63,7 @@ struct Notice: Decodable, Identifiable, Hashable {
     private enum CodingKeys: String, CodingKey {
         case id, nodeId, authorId, title, body, imageUrl, imageAlt, repliesOpen, membersTold
         case createdAt, updatedAt, authorUsername, authorDisplayName, replyCount, aiUse, hiddenByBlock
+        case pinnedAt, reactions, mentions
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -70,6 +77,9 @@ struct Notice: Decodable, Identifiable, Hashable {
         authorUsername = text(.authorUsername); authorDisplayName = text(.authorDisplayName)
         replyCount = ((try? c.decodeIfPresent(Int.self, forKey: .replyCount)) ?? nil) ?? 0
         aiUse = (try? c.decodeIfPresent(String.self, forKey: .aiUse)) ?? nil
+        pinnedAt = (try? c.decodeIfPresent(String.self, forKey: .pinnedAt)) ?? nil
+        reactions = (try? c.decodeIfPresent([Reaction].self, forKey: .reactions)) ?? nil
+        mentions = (try? c.decodeIfPresent([Mention].self, forKey: .mentions)) ?? nil
         hiddenByBlock = ((try? c.decodeIfPresent(Bool.self, forKey: .hiddenByBlock)) ?? nil) ?? false
     }
 
@@ -83,7 +93,7 @@ struct Notice: Decodable, Identifiable, Hashable {
     }
 }
 
-/// One reply. Flat: there is no reply to a reply, and no reaction.
+/// One reply. Flat: there is no reply to a reply.
 struct NoticeReply: Decodable, Identifiable, Hashable {
     let id: String
     var noticeId: String = ""
@@ -95,6 +105,8 @@ struct NoticeReply: Decodable, Identifiable, Hashable {
     var authorDisplayName: String = ""
     /// See `Notice.hiddenByBlock`: the body is withheld, the row stays.
     var hiddenByBlock: Bool = false
+    var reactions: [Reaction]? = nil
+    var mentions: [Mention]? = nil
 
     init(id: String, noticeId: String = "", authorId: String = "", body: String = "", createdAt: String = "",
          updatedAt: String = "", authorUsername: String = "", authorDisplayName: String = "",
@@ -107,12 +119,15 @@ struct NoticeReply: Decodable, Identifiable, Hashable {
 
     private enum CodingKeys: String, CodingKey {
         case id, noticeId, authorId, body, createdAt, updatedAt, authorUsername, authorDisplayName, hiddenByBlock
+        case reactions, mentions
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func text(_ key: CodingKeys) -> String { ((try? c.decodeIfPresent(String.self, forKey: key)) ?? nil) ?? "" }
         id = try c.decode(String.self, forKey: .id)
         noticeId = text(.noticeId); authorId = text(.authorId); body = text(.body)
+        reactions = (try? c.decodeIfPresent([Reaction].self, forKey: .reactions)) ?? nil
+        mentions = (try? c.decodeIfPresent([Mention].self, forKey: .mentions)) ?? nil
         createdAt = text(.createdAt); updatedAt = text(.updatedAt)
         authorUsername = text(.authorUsername); authorDisplayName = text(.authorDisplayName)
         hiddenByBlock = ((try? c.decodeIfPresent(Bool.self, forKey: .hiddenByBlock)) ?? nil) ?? false
@@ -134,18 +149,22 @@ struct NoticePage: Decodable {
     var repliesDefault: Bool = true
     /// `members` or `admins`.
     var noticePosting: String = "members"
+    /// Whether this reader pins notices. Nil on a quilt older than pins,
+    /// which has no moderation log either.
+    var mayPin: Bool? = nil
 
     init(items: [Notice] = [], nextCursor: String = "", mayPost: Bool = false, repliesDefault: Bool = true, noticePosting: String = "members") {
         self.items = items; self.nextCursor = nextCursor; self.mayPost = mayPost
         self.repliesDefault = repliesDefault; self.noticePosting = noticePosting
     }
-    private enum CodingKeys: String, CodingKey { case items, nextCursor, mayPost, repliesDefault, noticePosting }
+    private enum CodingKeys: String, CodingKey { case items, nextCursor, mayPost, repliesDefault, noticePosting, mayPin }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = ((try? c.decodeIfPresent([Notice].self, forKey: .items)) ?? nil) ?? []
         nextCursor = ((try? c.decodeIfPresent(String.self, forKey: .nextCursor)) ?? nil) ?? ""
         mayPost = ((try? c.decodeIfPresent(Bool.self, forKey: .mayPost)) ?? nil) ?? false
         repliesDefault = ((try? c.decodeIfPresent(Bool.self, forKey: .repliesDefault)) ?? nil) ?? true
+        mayPin = (try? c.decodeIfPresent(Bool.self, forKey: .mayPin)) ?? nil
         noticePosting = ((try? c.decodeIfPresent(String.self, forKey: .noticePosting)) ?? nil) ?? "members"
     }
 }
@@ -160,13 +179,16 @@ struct NoticeEnvelope: Decodable {
     var mayEdit: Bool = false
     /// The author or a patch admin: the replies switch, and taking it down.
     var mayManage: Bool = false
+    /// A patch admin: pinning it to the top of the board.
+    var mayPin: Bool = false
 
-    private enum CodingKeys: String, CodingKey { case notice, nodeSlug, mayEdit, mayManage }
+    private enum CodingKeys: String, CodingKey { case notice, nodeSlug, mayEdit, mayManage, mayPin }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         notice = try c.decode(Notice.self, forKey: .notice)
         nodeSlug = ((try? c.decodeIfPresent(String.self, forKey: .nodeSlug)) ?? nil) ?? ""
         mayEdit = ((try? c.decodeIfPresent(Bool.self, forKey: .mayEdit)) ?? nil) ?? false
+        mayPin = ((try? c.decodeIfPresent(Bool.self, forKey: .mayPin)) ?? nil) ?? false
         mayManage = ((try? c.decodeIfPresent(Bool.self, forKey: .mayManage)) ?? nil) ?? false
     }
 }
@@ -445,6 +467,8 @@ struct ReportBody: Encodable, Equatable {
 }
 
 private struct ReplyBody: Encodable { let body: String }
+private struct ReactionBody: Encodable { let emoji: String }
+private struct ReactionAnswer: Decodable { let reactions: [Reaction]? }
 
 extension PatchworkAPI {
     /// Built apart from the request, like every other query this client
@@ -483,6 +507,19 @@ extension PatchworkAPI {
 
     func reply(notice id: String, body: String) async throws -> NoticeReply {
         try await post("notices/\(id)/replies", body: ReplyBody(body: body.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    func pin(notice id: String, _ pinned: Bool) async throws -> Notice {
+        try await send(pinned ? "PUT" : "DELETE", "notices/\(id)/pin", body: NoBody())
+    }
+
+    /// `path` is the notice's or the reply's own. The answer is its counts.
+    func react(on path: String, emoji: String, taking: Bool) async throws -> [Reaction] {
+        let emoji = Discussion.normalized(emoji)
+        let answer: ReactionAnswer = taking
+            ? try await delete("\(path)/reactions/\(emoji.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? emoji)", body: NoBody())
+            : try await post("\(path)/reactions", body: ReactionBody(emoji: emoji))
+        return answer.reactions ?? []
     }
 
     func removeReply(id: String) async throws { try await deleteVoid("replies/\(id)") }

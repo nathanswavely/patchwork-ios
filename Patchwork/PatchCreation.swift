@@ -128,6 +128,10 @@ struct PatchDraft: Equatable {
     /// 6): asked at creation, at setup and in the edit form, never seeded
     /// from anything but the patch's own stored answer.
     var aiWork: Bool?
+    var nonprofit = false
+    /// The whole list, in the edit form of a patch whose quilt keeps one;
+    /// nil where the single address field is the location.
+    var locations: [PatchLocation]?
 
     init(palette: String, block: String, rotation: Int) {
         self.palette = palette; self.block = block; self.rotation = rotation
@@ -169,6 +173,7 @@ struct PatchDraft: Equatable {
         // seeds it too); the claimant can change it. The declaration is the
         // claimant's own, so it starts unanswered.
         aiUse = AIUse(stored: listing.aiUse)
+        nonprofit = listing.nonprofit == true
     }
 
     /// Choosing a template: in setup it carries the policy with it until the
@@ -215,7 +220,7 @@ struct PatchDraft: Equatable {
                         latitude: point?.latitude, longitude: point?.longitude,
                         visibility: "public", membershipPolicy: policy, template: template, appearance: appearance,
                         tags: tags.isEmpty ? nil : tags, suggestTags: suggestTags.isEmpty ? nil : suggestTags,
-                        aiUse: ai.sent(aiUse), aiWork: aiWork)
+                        aiUse: ai.sent(aiUse), aiWork: aiWork, nonprofit: nonprofit ? true : nil)
     }
 
     /// `POST claims/{id}/setup`: the template and the policy travel here,
@@ -231,7 +236,7 @@ struct PatchDraft: Equatable {
                         description: Self.filled(description), address: Self.filled(address), website: Self.filled(website),
                         latitude: point?.latitude, longitude: point?.longitude, visibility: "public",
                         appearance: appearance, tags: tags.isEmpty ? nil : tags, suggestTags: suggestTags.isEmpty ? nil : suggestTags,
-                        aiUse: ai.sent(aiUse), aiWork: aiWork)
+                        aiUse: ai.sent(aiUse), aiWork: aiWork, nonprofit: nonprofit)
     }
 
     /// The draft as a patch, for the live miniature: the same drawing the
@@ -273,6 +278,7 @@ struct PatchCreateBody: Encodable, Equatable {
     let suggestTags: [String]?
     let aiUse: String?
     let aiWork: Bool?
+    var nonprofit: Bool? = nil
 }
 
 struct ClaimSetupBody: Encodable, Equatable {
@@ -293,6 +299,7 @@ struct PatchUpdateBody: Encodable, Equatable {
     let suggestTags: [String]?
     let aiUse: String?
     let aiWork: Bool?
+    var nonprofit: Bool? = nil
 }
 
 /// The 201 from `POST nodes`: the new node, and — when a suggested word had

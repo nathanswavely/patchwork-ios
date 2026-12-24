@@ -58,7 +58,7 @@ final class EventEditingTests: XCTestCase {
         XCTAssertEqual(door(creator: true, trusted: true, node: "unclaimed"), .direct)
         XCTAssertEqual(door(creator: true, trusted: true, node: "unclaimed", status: "pending_review"), .direct)
         XCTAssertEqual(door(creator: false, trusted: true, node: "unclaimed"), .none, "trust reaches only your own")
-        XCTAssertEqual(door(creator: true, trusted: true, node: "active"), .none, "trust is worth nothing on a claimed patch")
+        XCTAssertEqual(door(creator: true, trusted: true, node: "active"), .none, "on a claimed patch, only while the event is public")
     }
 
     func testYourOwnPendingSuggestionIsFreeToEdit() {

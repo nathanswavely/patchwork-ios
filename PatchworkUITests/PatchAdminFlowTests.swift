@@ -116,14 +116,15 @@ final class PatchAdminFlowTests: XCTestCase {
         app.buttons["inviteSend"].tap()
         XCTAssertTrue(said(app, "Invitation sent"))
         let noor = app.buttons["inviteRescind-noor"]
-        XCTAssertTrue(noor.waitForExistence(timeout: 10), "the new invitation is listed")
+        // The list sits under the invite link and the emailed invitations.
+        XCTAssertTrue(scroll(app, to: noor), "the new invitation is listed")
         capture(app, "106 Invited")
 
         noor.tap()
         confirm(app, "Rescind")
         XCTAssertTrue(said(app, "Invitation rescinded"))
+        XCTAssertTrue(scroll(app, to: app.buttons["inviteRescind-ivy"]), "the other invitation stands")
         XCTAssertFalse(app.buttons["inviteRescind-noor"].exists)
-        XCTAssertTrue(app.buttons["inviteRescind-ivy"].exists)
     }
 
     /// Remove a member from the roster's swipe — on a patch whose admin

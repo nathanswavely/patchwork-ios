@@ -57,10 +57,11 @@ enum PreviewData {
         "description":"Bring something you’re working on, or try something new. There will be fabric, paper, and a pot of coffee. Everyone is welcome; no experience needed.",\
         "location":"12 Example Street","latitude":40.0379,"longitude":-76.3055,\
         "starts_at":"\(instant(daysFromToday: 0, hour: tonightHour))","ends_at":"\(instant(daysFromToday: 0, hour: tonightHour + 3))",\
-        "timezone":"America/New_York","recurrence":"weekly","visibility":"public","status":"active",\
+        "timezone":"America/New_York","recurrence":"weekly","repeats":{"freq":"weekly","interval":1},"visibility":"public","status":"active",\
         "image_url":"https://quilt.example.org/flyers/open-studio.jpg","image_alt":"A hand-lettered flyer for open studio night",\
         "event_url":"https://quilt.example.org/whats-on/open-studio",\
         "node_name":"Common Thread Studio","node_slug":"common-thread","node_status":"active",\
+        "co_hosts":[{"name":"The Listening Room","slug":"listening-room"}],\
         "links":[{"id":"link-1","node_id":"demo-patch-2","node_name":"The Listening Room","node_slug":"listening-room","node_status":"active","status":"confirmed"},\
         {"id":"link-2","node_id":"extra-0","node_name":"Community Garden","node_slug":"extra-0","node_status":"active","status":"pending"}],\
         "mentions":[{"id":"mention-1","host":"neighbor.example.org","slug":"paper-mill","name":"The Paper Mill"}]}
@@ -70,7 +71,7 @@ enum PreviewData {
         "description":"Bring the thing with the hole in it.","location":"12 Example Street",\
         "starts_at":"\(instant(daysFromToday: 2))","ends_at":"\(instant(daysFromToday: 2, hour: 20))",\
         "timezone":"America/New_York","recurrence":"","visibility":"followers","status":"active",\
-        "image_url":"","image_alt":"","event_url":"",\
+        "image_url":"","image_alt":"","event_url":"","cancelled_at":"2026-01-02T12:00:00Z",\
         "node_name":"Common Thread Studio","node_slug":"common-thread","node_status":"active"}
         """
         let later = """
@@ -81,7 +82,7 @@ enum PreviewData {
         "node_name":"The Listening Room","node_slug":"listening-room","node_status":"unclaimed"}
         """
         let mine = """
-        {"id":"demo-event-mine","node_id":"extra-6","created_by":"demo-user","title":"Toaster triage",\
+        {"id":"demo-event-mine","node_id":"extra-6","created_by":"demo-user","title":"Toaster triage","admission":"paid",\
         "description":"Bring the toaster. We will look at it together.","location":"Repair Cafe back room",\
         "starts_at":"\(instant(daysFromToday: 4))","ends_at":"\(instant(daysFromToday: 4, hour: 20))",\
         "timezone":"America/New_York","recurrence":"monthly","visibility":"public","status":"active",\
@@ -130,14 +131,130 @@ enum PreviewData {
 
     /// An event's JSON with an edit laid over it. A null or empty zone, and
     /// a null end, are the server's clears: the key goes.
+    /// On the way out every event states its cancelled mark either way, as a
+    /// quilt that knows the mark does, and a signed-in reader's own going.
     private static func edited(_ json: String, _ edits: [String: Any]?) -> String {
-        guard let edits, !edits.isEmpty,
-              var object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return json }
-        for (key, value) in edits {
+        guard var object = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] else { return json }
+        for (key, value) in edits ?? [:] {
             if value is NSNull || (key == "timezone" && (value as? String)?.isEmpty == true) { object[key] = nil }
             else { object[key] = value }
         }
+        if object["cancelled_at"] == nil { object["cancelled_at"] = NSNull() }
+        if signedIn, let id = object["id"] as? String { object["viewer_going"] = goingTo.contains(id) }
         return serialize(object)
+    }
+    /// The events the sample reader has said they are going to.
+    private static var goingTo = Set<String>()
+    /// The patches whose events they muted, newest first.
+    private static var mutedEvents: [String] = []
+    private static func mutedJSON() throws -> String {
+        guard signedIn else { throw APIError.unauthenticated }
+        let items: [[String: Any]] = mutedEvents.compactMap { id in
+            postingFacts(id).map { ["node_id": id, "slug": $0.slug, "name": $0.name, "muted_at": "2026-01-02T12:00:00Z"] }
+        }
+        return serialize(["items": items])
+    }
+    /// `events/{id}/going` and `users/me/muted-patches/{id}`: the reader's
+    /// own marks, told to nobody.
+    private static func markWrite(_ method: String, _ path: String) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        if method == "POST", parts.count == 3, parts[0] == "events", parts[2] == "detach" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard everyEvent.contains(where: { $0.id == parts[1] }) else { throw APIError.message("event not found", status: 404) }
+            eventEdits[parts[1], default: [:]]["source_id"] = NSNull()
+            return #"{"status":"detached"}"#
+        }
+        guard method == "PUT" || method == "DELETE" else { return nil }
+        if parts.count == 3, parts[0] == "events", parts[2] == "going" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard events.contains(where: { $0.id == parts[1] }) else { throw APIError.message("event not found", status: 404) }
+            if method == "PUT" { goingTo.insert(parts[1]) } else { goingTo.remove(parts[1]) }
+            return #"{"status":"ok"}"#
+        }
+        if parts.count == 4, Array(parts[0..<3]) == ["users", "me", "muted-patches"] {
+            guard signedIn else { throw APIError.unauthenticated }
+            mutedEvents.removeAll { $0 == parts[3] }
+            guard method == "PUT" else { return #"{"status":"unmuted"}"# }
+            guard postingFacts(parts[3]) != nil else { throw APIError.message("patch not found", status: 404) }
+            mutedEvents.insert(parts[3], at: 0)
+            return #"{"status":"muted"}"#
+        }
+        return nil
+    }
+
+    // MARK: Repeating events and co-hosts
+
+    /// The one date a series made here has on the fixtures' calendar. The
+    /// server's 404 for a stranger is the same one a missing series gets.
+    private static func seriesDate(_ id: String) throws -> [String: Any] {
+        for entry in everyEvent {
+            guard let event = (try? JSONSerialization.jsonObject(with: Data(entry.json.utf8))) as? [String: Any],
+                  event["series_id"] as? String == id else { continue }
+            let standing = role((event["node_slug"] as? String) ?? "")
+            if signedIn, standing == "admin" || standing == "member" { return event }
+        }
+        throw APIError.message("event series not found", status: 404)
+    }
+    private static func seriesJSON(_ date: [String: Any]) -> String {
+        var series = date
+        series["next_event_id"] = date["id"]
+        series["id"] = date["series_id"]
+        for key in ["series_id", "repeats", "node_name", "node_slug", "node_status", "links", "co_hosts"] { series[key] = nil }
+        return serialize(series)
+    }
+    /// `PATCH` and `DELETE event-series/{id}`.
+    private static func seriesWrite(_ method: String, _ path: String, fields: [String: Any]) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 2, parts[0] == "event-series", method == "PATCH" || method == "DELETE" else { return nil }
+        guard signedIn else { throw APIError.unauthenticated }
+        let date = try seriesDate(parts[1])
+        guard let id = date["id"] as? String else { return nil }
+        if method == "DELETE" {
+            deletedEvents.insert(id)
+            return #"{"removed":1}"#
+        }
+        var edits = eventEdits[id] ?? [:]
+        for (key, value) in fields where key != "from" { edits[key] = value }
+        eventEdits[id] = edits
+        return seriesJSON(try seriesDate(parts[1]))
+    }
+    /// `events/{id}/links`: the two-consent handshake, asked, answered,
+    /// ended, and the edit right the owner's side gives.
+    private static func linkWrite(_ method: String, _ path: String, fields: [String: Any]) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count >= 3, parts[0] == "events", parts[2] == "links" else { return nil }
+        guard signedIn else { throw APIError.unauthenticated }
+        guard let found = everyEvent.first(where: { $0.id == parts[1] }),
+              let event = (try? JSONSerialization.jsonObject(with: Data(found.json.utf8))) as? [String: Any] else {
+            throw APIError.message("event not found", status: 404)
+        }
+        var links = (event["links"] as? [[String: Any]]) ?? []
+        if parts.count == 3, method == "POST" {
+            let target = (fields["target"] as? String) ?? ""
+            let id = target == "common-thread" ? "demo-patch" : target == "listening-room" ? "demo-patch-2" : target
+            guard let facts = postingFacts(id) else { throw APIError.message("patch not found", status: 404) }
+            guard !links.contains(where: { $0["node_id"] as? String == id }) else {
+                throw APIError.message("a link with this patch already exists", status: 409)
+            }
+            links.append(["id": "link-\(id)", "node_id": id, "node_name": facts.name, "node_slug": facts.slug,
+                          "node_status": facts.unclaimed ? "unclaimed" : "active", "status": "pending",
+                          "initiated_by": "owner", "can_edit": (fields["can_edit"] as? Bool) ?? false])
+        } else {
+            guard parts.count >= 4, let at = links.firstIndex(where: { $0["node_id"] as? String == parts[3] }) else {
+                throw APIError.message("link not found", status: 404)
+            }
+            if parts.count == 5, parts[4] == "confirm", method == "POST" { links[at]["status"] = "confirmed" }
+            else if method == "DELETE" { links.remove(at: at) }
+            else if method == "PATCH" { links[at]["can_edit"] = (fields["can_edit"] as? Bool) ?? false }
+            else { return nil }
+        }
+        var edits = eventEdits[parts[1]] ?? [:]
+        edits["links"] = links
+        edits["co_hosts"] = links.filter { $0["status"] as? String == "confirmed" }.map {
+            ["name": $0["node_name"] ?? "", "slug": $0["node_slug"] ?? ""]
+        }
+        eventEdits[parts[1]] = edits
+        return #"{"status":"ok"}"#
     }
     private static let extraMovedTo = "https://neighbor.example.org/patches/pottery-circle"
 
@@ -201,6 +318,9 @@ enum PreviewData {
         let mine = value("scope") == "my" ? heldNodeIds : nil
         let items = events.map(\.json).filter { json in
             if !slug.isEmpty && !json.contains("\"node_slug\":\"\(slug)\"") { return false }
+            // A mute is read by the whole-quilt list and nothing else.
+            if slug.isEmpty && mine == nil && signedIn
+                && mutedEvents.contains(where: { json.contains("\"node_id\":\"\($0)\"") }) { return false }
             if let mine, !mine.contains(where: { json.contains("\"node_id\":\"\($0)\"") }) { return false }
             let startsAt = startsAt(json)
             if startsAt.isEmpty { return true }
@@ -351,6 +471,8 @@ enum PreviewData {
 
     static func signOut() {
         signedIn = false
+        goingTo = []
+        mutedEvents = []
         account = sampleAccount
         appeal = freshAppeal
         accountReads = 0
@@ -781,6 +903,7 @@ enum PreviewData {
                 "\"status\":\"\(row.status)\",\"visible\":\(!hiddenMemberships.contains(patch.slug)),\"joined_at\":\"2026-09-01T10:00:00Z\"," +
                 "\"node_name\":\"\(patch.name)\",\"node_slug\":\"\(patch.slug)\",\"node_description\":\"\(patch.blurb)\"," +
                 "\"node_visibility\":\"\(patch.visibility)\",\"membership_policy\":\"\(patch.policy)\",\"node_status\":\"active\"," +
+                "\"patch_name\":\"\(namesHere[patch.slug]?[me] ?? "")\",\"title\":\"\(labels[patch.slug]?[me] ?? "")\",\"title_declined\":\(declined.contains(patch.slug))," +
                 "\"contact_items_shared\":\(sharesCount(patch.slug))}"
         }
         return "{\"items\":[\(rows.joined(separator: ","))]}"
@@ -1302,7 +1425,7 @@ enum PreviewData {
         let allowed = ["name", "description", "latitude", "longitude", "address", "timezone", "website", "links", "visibility",
                        "appearance", "accept_event_suggestions", "notice_posting", "notice_replies_default",
                        "public_member_list", "public_governance_record", "image_url", "image_alt", "tags",
-                       "ai_use", "image_ai", "ai_work"]
+                       "ai_use", "image_ai", "ai_work", "nonprofit"]
         let written = allowed.filter { fields[$0] != nil }
         guard !written.isEmpty || fields["suggest_tags"] != nil else { throw APIError.message("no valid fields to update", status: 400) }
         for key in written {
@@ -1421,6 +1544,16 @@ enum PreviewData {
         ]
         if !text("ai_use").isEmpty { event["ai_use"] = text("ai_use") }
         if !text("image_ai").isEmpty && !text("image_url").isEmpty { event["image_ai"] = text("image_ai") }
+        if !text("admission").isEmpty { event["admission"] = text("admission") }
+        // The fixtures hold one date of a series: enough to read its rule.
+        if let rule = fields["repeat"] as? [String: Any] {
+            guard direct else {
+                throw APIError.message("a suggested event is one date. A repeating event is made by the patch's own members and admins", status: 400)
+            }
+            event["series_id"] = "series-\(id)"
+            event["repeat"] = rule
+            event["repeats"] = ["freq": (rule["freq"] as? String) == "weekly" ? "weekly" : "monthly", "interval": rule["interval"] ?? 1]
+        }
         if let ends = fields["ends_at"] as? String { event["ends_at"] = ends }
         // The 201 is the bare event; the list and `events/{id}` add the
         // patch's name, slug and status beside it.
@@ -1498,11 +1631,15 @@ enum PreviewData {
             throw APIError.message(problem, status: 400)
         }
         let allowed = ["title", "description", "location", "latitude", "longitude", "starts_at", "ends_at", "timezone",
-                       "recurrence", "visibility", "image_url", "image_alt", "event_url", "ai_use", "image_ai"]
+                       "recurrence", "visibility", "image_url", "image_alt", "event_url", "ai_use", "image_ai", "admission"]
         for field in ["ai_use", "image_ai"] where fields[field] is String { try aiRefusal(fields, field) }
         var edits = eventEdits[id] ?? [:]
         let sent = allowed.filter { fields.keys.contains($0) }
-        guard !sent.isEmpty else { throw APIError.message("no valid fields to update", status: 400) }
+        if let cancelled = fields["cancelled"] as? Bool {
+            guard direct else { throw APIError.message("only the event's hosts can mark it cancelled", status: 403) }
+            edits["cancelled_at"] = cancelled ? "2026-01-02T12:00:00Z" as Any : NSNull()
+        }
+        guard !sent.isEmpty || fields["cancelled"] != nil else { throw APIError.message("no valid fields to update", status: 400) }
         for key in sent { edits[key] = key == "event_url" ? text(key).trimmingCharacters(in: .whitespaces) : fields[key] }
         if reReview { edits["status"] = "pending_review" }
         eventEdits[id] = edits
@@ -1577,6 +1714,23 @@ enum PreviewData {
         return overviewJSON(slug, base: serialize(object))
     }
     private static var proposalSerial = 0
+    /// Edits and "What happens next" notes, by proposal. The studio hours
+    /// carry a note, and the evening session has been edited once.
+    private static var revisionRows: [String: [[String: Any]]] = [
+        "demo-proposal": [["id": "revision-1", "revision_number": 1, "title": "Add a Tuesday evening session",
+                           "body": "Saturdays fill up. A second session on Tuesdays would let people who work weekends take part.",
+                           "proposed_body": "", "change_note": "Said what it would cost", "author_name": "Imani Osei",
+                           "created_at": stamp(minutesAgo: 2 * 24 * 60)]],
+    ]
+    private static var outcomeRows: [String: [[String: Any]]] = [
+        "demo-proposal-3": [["id": "outcome-0", "body": "The new hours start on the first Saturday of the month.", "review_on": NSNull(),
+                             "created_at": stamp(minutesAgo: 40 * 24 * 60), "author_id": "u2", "author_name": "Imani Osei",
+                             "struck": false, "can_strike": false]],
+    ]
+    private static func mayAddOutcome(_ p: FixtureProposal) -> Bool {
+        let settled = ["approved", "rejected"].contains(p.status) || (p.senseCheck && p.state == "sounded")
+        return settled && !p.isElection && p.removal.isEmpty && signedIn && (role(p.slug) == "admin" || (p.authorId == me && inRoom(p.slug)))
+    }
     private static let me = "demo-user"
     private static var myName: String { (accountFields["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Sample Reader" }
 
@@ -1606,8 +1760,8 @@ enum PreviewData {
         let id: String
         let slug: String
         let nodeId: String
-        let title: String
-        let body: String
+        var title: String
+        var body: String
         var type = "action"
         let author: String
         let authorId: String
@@ -1893,6 +2047,8 @@ enum PreviewData {
         fields["my_vote"] = mine?.value ?? ""
         fields["reject_needs_reason"] = p.rejectNeedsReason && open
         fields["my_reason_comment_id"] = mine.flatMap { liveReason($0, on: p) }.map { $0 as Any } ?? NSNull()
+        fields["outcomes"] = outcomeRows[p.id] ?? []
+        fields["can_add_outcome"] = mayAddOutcome(p)
         fields["eligible_voters"] = p.eligible
         fields["can_vote"] = open && inRoom(p.slug)
         fields["voting_terms"] = [
@@ -2213,6 +2369,38 @@ enum PreviewData {
                 p.candidates.removeAll { $0.userId == me }
                 proposals[index] = p
                 return ""
+            case ("POST", ["revisions"]):
+                guard p.authorId == me else { throw APIError.message("only the author can revise a proposal", status: 403) }
+                guard p.status == "open", !p.isElection else { throw APIError.message("only an open proposal can be revised", status: 409) }
+                let note = ((fields["change_note"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !note.isEmpty else { throw APIError.message("change_note is required", status: 400) }
+                let number = (revisionRows[p.id] ?? []).count + 1
+                revisionRows[p.id, default: []].append([
+                    "id": "revision-\(p.id)-\(number)", "revision_number": number, "title": p.title, "body": p.body, "proposed_body": "",
+                    "change_note": note, "author_name": myName, "created_at": stamp(minutesAgo: 0),
+                ])
+                if let title = fields["title"] as? String { p.title = title }
+                if let body = fields["body"] as? String { p.body = body }
+                if p.senseCheck { p.senseAnswers = [:] }
+                proposals[index] = p
+                return "{\"id\":\"revision-\(p.id)-\(number)\"}"
+            case ("POST", ["outcomes"]):
+                guard mayAddOutcome(p) else { throw APIError.message("only its author or a patch admin can add a note", status: 403) }
+                let body = ((fields["body"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !body.isEmpty else { throw APIError.message("write what happens next", status: 400) }
+                let id = "outcome-\((outcomeRows[p.id] ?? []).count + 1)"
+                outcomeRows[p.id, default: []].append([
+                    "id": id, "body": body, "review_on": (fields["review_on"] as? String).map { $0 as Any } ?? NSNull(),
+                    "created_at": stamp(minutesAgo: 0), "author_id": me, "author_name": myName, "struck": false, "can_strike": true,
+                ])
+                return "{\"id\":\"\(id)\"}"
+            case ("POST", let rest) where rest.count == 3 && rest[0] == "outcomes" && rest[2] == "strike":
+                guard let at = (outcomeRows[p.id] ?? []).firstIndex(where: { $0["id"] as? String == rest[1] }) else {
+                    throw APIError.message("note not found", status: 404)
+                }
+                outcomeRows[p.id]![at].merge(["struck": true, "struck_by_author": true, "struck_at": stamp(minutesAgo: 0),
+                                              "struck_by_name": myName, "can_strike": false, "body": ""]) { $1 }
+                return #"{"status":"struck"}"#
             case ("PUT", ["sense-answer"]), ("DELETE", ["sense-answer"]):
                 // `senseAnswerGate`, in its order and words.
                 guard p.senseCheck else { throw APIError.message("this proposal is not a sense check", status: 409) }
@@ -2698,6 +2886,20 @@ enum PreviewData {
         if removal.isEmpty, !target.isEmpty, let problem = nominationProblem(slug: slug, nominee: target) {
             throw APIError.message(problem, status: 409)
         }
+        // A sense check carries a title, a description and a window alone.
+        if fields["sense_check"] as? Bool == true {
+            guard fields["proposal_type"] == nil, fields["put_to_vote"] == nil, target.isEmpty else {
+                throw APIError.message("a sense check carries only a title, a description and a window", status: 400)
+            }
+            proposalSerial += 1
+            let asked = FixtureProposal(
+                id: "new-proposal-\(proposalSerial)", slug: slug, nodeId: slug == "common-thread" ? "demo-patch" : (slug == "listening-room" ? "demo-patch-2" : slug),
+                title: title, body: (fields["body"] as? String) ?? "", type: "other", author: myName, authorId: me, state: "sounding",
+                createdMinutesAgo: 0, endsInMinutes: ((fields["duration_hours"] as? Int) ?? 72) * 60,
+                aiUse: fields["ai_use"] as? String, senseCheck: true)
+            proposals.append(asked)
+            return serialize(listFields(asked))
+        }
         let targetDoc = (fields["target_doc"] as? String) ?? ""
         let rules = fixtureRules[slug] ?? FixtureRules()
         var hours = (fields["duration_hours"] as? Int) ?? 0
@@ -2751,6 +2953,7 @@ enum PreviewData {
             guard readable(p) else { throw APIError.message("proposal not found", status: 404) }
             if parts.count == 2 { return serialize(detailFields(p)) }
             if parts[2] == "comments" { return threadJSON(p.id) }
+            if parts[2] == "revisions" { return serialize(["items": revisionRows[p.id] ?? []]) }
             return nil
         }
         if parts.count == 3, parts[0] == "nodes", parts[2] == "proposals", parts[1] != "extra-1" {
@@ -2970,6 +3173,23 @@ enum PreviewData {
         return "{\"status\":\"\(status)\"}"
     }
 
+    /// Who pinned what, and who reacted to what, by the thing's own path.
+    private static var pins: Set<String> = ["notice-4", "notice-r1"]
+    private static var reacted: [String: [String: Set<String>]] = [
+        "notices/notice-4": ["\u{1F44D}": ["u2", "u3"]], "notices/notice-r1": ["\u{1F389}": ["rc2"]],
+    ]
+    private static func reactionRows(_ path: String) -> [[String: Any]] {
+        Discussion.emoji.compactMap { emoji in
+            guard let holders = reacted[path]?[emoji], !holders.isEmpty else { return nil }
+            return ["emoji": emoji, "count": holders.count, "me": holders.contains(me)]
+        }
+    }
+    /// The people of these rooms whom a body names, as the server sends them.
+    private static func mentioned(_ body: String) -> [[String: Any]] {
+        [("rowan", "Rowan Hale"), ("imani", "Imani Osei"), ("deemarsh", "Dee Marsh"), ("kofi", "Kofi Adu")]
+            .filter { body.contains("@" + $0.0) }.map { ["user_id": $0.0, "username": $0.0, "display_name": $0.1] }
+    }
+
     private static func noticeJSON(_ n: FixtureNotice) -> [String: Any] {
         [
             "id": n.id, "node_id": boards[n.slug]?.nodeId ?? "", "author_id": n.authorId,
@@ -2979,6 +3199,8 @@ enum PreviewData {
             "updated_at": stamp(minutesAgo: n.editedMinutesAgo ?? n.createdMinutesAgo),
             "author_username": n.authorUsername, "author_display_name": n.authorName,
             "reply_count": noticeReplies.filter { $0.noticeId == n.id }.count,
+            "pinned_at": pins.contains(n.id) ? stamp(minutesAgo: 0) as Any : NSNull(),
+            "reactions": reactionRows("notices/\(n.id)"), "mentions": mentioned(n.body),
             "ai_use": n.aiUse.map { $0 as Any } ?? NSNull(),
         ].merging(hasBlocked(n.authorId)
             ? ["title": "", "body": "", "image_url": "", "image_alt": "", "hidden_by_block": true] : [:]) { $1 }
@@ -2989,6 +3211,7 @@ enum PreviewData {
             "id": r.id, "notice_id": r.noticeId, "author_id": r.authorId, "body": r.body,
             "created_at": stamp(minutesAgo: r.createdMinutesAgo), "updated_at": stamp(minutesAgo: r.createdMinutesAgo),
             "author_username": r.authorUsername, "author_display_name": r.authorName,
+            "reactions": reactionRows("replies/\(r.id)"), "mentions": mentioned(r.body),
         ].merging(hasBlocked(r.authorId) ? ["body": "", "hidden_by_block": true] : [:]) { $1 }
     }
 
@@ -3015,14 +3238,26 @@ enum PreviewData {
 
     private static func noticeboardRead(_ path: String, query: [URLQueryItem]) throws -> String? {
         let parts = path.split(separator: "/").map(String.init)
+        if parts.count == 3, parts[0] == "nodes", parts[2] == "moderation-log" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard inRoom(parts[1]) else { throw APIError.message("not found", status: 404) }
+            return serialize(["items": [
+                ["id": "log-2", "at": stamp(minutesAgo: 3 * day), "kind": "notice_removed", "actor": ["name": "Dee Marsh", "username": "deemarsh"]],
+                ["id": "log-1", "at": stamp(minutesAgo: 20 * day), "kind": "banned", "actor": ["name": "Dee Marsh", "username": "deemarsh"],
+                 "subject": ["name": "Max Stone", "username": "max"], "ended": true],
+            ] as [[String: Any]], "next_cursor": "", "earliest_at": stamp(minutesAgo: 20 * day)])
+        }
         if parts.count == 3, parts[0] == "nodes", parts[2] == "notices" {
             guard signedIn else { throw APIError.unauthenticated }
             guard let board = boards[parts[1]], inRoom(parts[1]) else { throw APIError.message("not found", status: 404) }
-            let answer = page(notices.filter { $0.slug == parts[1] }, id: { $0.id }, query: query)
+            // The pinned ones lead.
+            let rows = notices.filter { $0.slug == parts[1] }
+            let answer = page(rows.filter { pins.contains($0.id) } + rows.filter { !pins.contains($0.id) }, id: { $0.id }, query: query)
             return serialize([
                 "items": answer.rows.map(noticeJSON), "next_cursor": answer.next,
                 "may_post": board.posting == "members" || role(parts[1]) == "admin",
                 "replies_default": board.repliesDefault, "notice_posting": board.posting,
+                "may_pin": role(parts[1]) == "admin",
             ])
         }
         guard parts.first == "notices", parts.count == 2 || (parts.count == 3 && parts[2] == "replies") else { return nil }
@@ -3032,6 +3267,7 @@ enum PreviewData {
             return serialize([
                 "notice": noticeJSON(n), "node_slug": n.slug,
                 "may_edit": n.authorId == me, "may_manage": n.authorId == me || role(n.slug) == "admin",
+                "may_pin": role(n.slug) == "admin",
             ])
         }
         let answer = page(noticeReplies.filter { $0.noticeId == n.id }, id: { $0.id }, query: query)
@@ -3115,6 +3351,16 @@ enum PreviewData {
             return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
         }
 
+        // {notices|replies}/{id}/reactions[/{emoji}], for the thing's room.
+        if parts.count >= 3, parts[2] == "reactions" {
+            let path = parts[0] + "/" + parts[1]
+            let held = parts[0] == "replies" ? noticeReplies.first { $0.id == parts[1] }?.noticeId ?? "" : parts[1]
+            _ = try noticeIndex(held)
+            if method == "POST" { reacted[path, default: [:]][(fields["emoji"] as? String) ?? "", default: []].insert(me) }
+            else if parts.count == 4 { reacted[path]?[parts[3].removingPercentEncoding ?? parts[3]]?.remove(me) }
+            return serialize(["reactions": reactionRows(path)])
+        }
+
         if parts[0] == "replies" {
             guard parts.count == 2, let index = noticeReplies.firstIndex(where: { $0.id == parts[1] }) else {
                 throw APIError.message("reply not found", status: 404)
@@ -3144,6 +3390,16 @@ enum PreviewData {
                                      body: body.trimmingCharacters(in: .whitespacesAndNewlines), createdMinutesAgo: 0)
             noticeReplies.append(reply)
             return serialize(replyJSON(reply))
+        }
+        if parts.count == 3, parts[2] == "pin" {
+            guard role(notice.slug) == "admin" else { throw APIError.message("insufficient permissions", status: 403) }
+            if method == "PUT" {
+                guard pins.intersection(notices.filter { $0.slug == notice.slug }.map(\.id)).subtracting([notice.id]).count < 3 else {
+                    throw APIError.message("three notices are already pinned; unpin one first", status: 409)
+                }
+                pins.insert(notice.id)
+            } else { pins.remove(notice.id) }
+            return serialize(noticeJSON(notice))
         }
         guard parts.count == 2 else { throw APIError.status(405) }
         switch method {
@@ -3205,6 +3461,14 @@ enum PreviewData {
         hiddenMemberships = []
         preferenceRows = [:]
         clubRoster = freshClubRoster
+        placeEdits = [:]
+        lastLocations = []
+        inviteLinkDays = nil
+        inviteEmails = []
+        levels = [:]
+        labels = [adminSlug: ["u-lena": "Projectionist"]]
+        namesHere = [:]
+        declined = []
     }
 
     private static func sharesCount(_ slug: String) -> Int {
@@ -3449,6 +3713,149 @@ enum PreviewData {
         return #"{"status":"ok"}"#
     }
 
+    // MARK: Where a patch is, its invitations, and yourself in it
+
+    /// `locations` beside the node (web ADR 2026-12-12). The Studio keeps
+    /// two; every other patch has whatever its own address says.
+    private static var placeEdits: [String: [[String: Any]]] = [:]
+    private static func placesJSON(_ slug: String, _ node: String) -> String {
+        if let edited = placeEdits[slug] { return ",\"locations\":\(listJSON(edited))" }
+        let row = (try? JSONSerialization.jsonObject(with: Data(node.utf8))) as? [String: Any] ?? [:]
+        let address = (row["address"] as? String) ?? ""
+        var list: [[String: Any]] = []
+        if !address.isEmpty || row["latitude"] is Double {
+            list.append(["id": "", "label": slug == "common-thread" ? "The studio" : "", "address": address,
+                         "latitude": row["latitude"] ?? NSNull(), "longitude": row["longitude"] ?? NSNull()])
+        }
+        if slug == "common-thread" {
+            list.append(["id": "place-kiln", "label": "Kiln shed", "address": "40 Example Lane", "latitude": 40.047, "longitude": -76.312])
+        }
+        return ",\"locations\":\(listJSON(list))"
+    }
+    private static func listJSON(_ list: [[String: Any]]) -> String {
+        (try? JSONSerialization.data(withJSONObject: list)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+    }
+    /// The last `PUT nodes/{slug}/locations` body.
+    static var lastLocations: [[String: Any]] = []
+
+    /// The Film Club's one reusable link and its emailed invitations.
+    private static var inviteLinkDays: Int?
+    private static var inviteEmails: [String] = []
+    private static func invitesJSON() -> String {
+        var link: Any = NSNull()
+        if let days = inviteLinkDays {
+            link = ["path": "/join/demo-join", "expires_at": stamp(minutesAgo: -days * 24 * 60), "use_count": 0] as [String: Any]
+        }
+        return serialize([
+            "link": link,
+            "emails": inviteEmails.map { ["id": "mail-\($0)", "email": $0, "sent_at": stamp(minutesAgo: 5),
+                                          "invited_by": ["username": "samplereader", "display_name": ""]] as [String: Any] },
+            "email_enabled": true,
+        ])
+    }
+
+    private static var levels: [String: String] = [:]
+    /// Labels and names by patch, then by person.
+    private static var labels: [String: [String: String]] = [adminSlug: ["u-lena": "Projectionist"]]
+    private static var namesHere: [String: [String: String]] = [:]
+    private static var declined: Set<String> = []
+
+    private static func placeRead(_ path: String) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        if parts.count == 2, parts[0] == "patch-invites" {
+            guard parts[1] == "demo-join" else { throw APIError.message("this invite link does not work", status: 404) }
+            return serialize(["invited_by": "Rowan Hale",
+                              "node": ["slug": "listening-room", "name": "The Listening Room", "member_count": 8, "public_member_list": "nobody", "moved_to": ""],
+                              "viewer_standing": inRoom("listening-room") ? "member" : ""])
+        }
+        guard parts.count == 3, parts[0] == "nodes" else { return nil }
+        switch parts[2] {
+        case "invites":
+            guard signedIn else { throw APIError.unauthenticated }
+            guard parts[1] == adminSlug, role(adminSlug) == "admin" else { throw APIError.message("not found", status: 404) }
+            return invitesJSON()
+        case "notification-level":
+            guard signedIn else { throw APIError.unauthenticated }
+            guard held[parts[1]]?.status == "active" else { throw APIError.message("not found", status: 404) }
+            return "{\"level\":\"\(levels[parts[1]] ?? "everything")\"}"
+        default: return nil
+        }
+    }
+
+    private static func placeWrite(_ method: String, _ path: String, fields: [String: Any]) throws -> String? {
+        let parts = path.split(separator: "/").map(String.init)
+        if method == "POST", parts.count == 3, parts[0] == "patch-invites", parts[2] == "accept" {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard parts[1] == "demo-join" else { throw APIError.message("this invite link does not work", status: 404) }
+            let already = inRoom("listening-room")
+            if !already {
+                if (fields["visible"] as? Bool) == false { hiddenMemberships.insert("listening-room") }
+                held["listening-room"] = (role: "member", status: "active")
+            }
+            return "{\"status\":\"active\",\"slug\":\"listening-room\",\"already_member\":\(already)}"
+        }
+        // The three things a person changes about themselves in one patch.
+        if method == "PATCH", parts.count == 4, parts[0] == "users", parts[2] == "memberships", fields["visible"] == nil {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard let patch = holdable.first(where: { $0.id == parts[3] }), inRoom(patch.slug) else { throw APIError.message("membership not found", status: 404) }
+            if let name = fields["patch_name"] as? String {
+                let kept = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !["admin", "member", "follower"].contains(kept.lowercased()) else { throw APIError.message("that name is a role here; pick another", status: 400) }
+                namesHere[patch.slug, default: [:]][me] = kept
+                return serialize(["patch_name": kept])
+            }
+            if fields["title"] != nil { labels[patch.slug]?[me] = nil; declined.insert(patch.slug) }
+            if fields["allow_title"] != nil { declined.remove(patch.slug) }
+            return "{}"
+        }
+        guard parts.count >= 3, parts[0] == "nodes" else { return nil }
+        let slug = parts[1]
+        func adminOnly() throws {
+            guard signedIn else { throw APIError.unauthenticated }
+            guard role(slug) == "admin" else { throw APIError.message("not found", status: 404) }
+        }
+        switch (method, parts[2]) {
+        case ("PUT", "notification-level"):
+            guard signedIn else { throw APIError.unauthenticated }
+            levels[slug] = (fields["level"] as? String) ?? "everything"
+            return "{\"level\":\"\(levels[slug]!)\"}"
+        case ("PUT", "locations"):
+            try adminOnly()
+            guard let list = fields["locations"] as? [[String: Any]] else { throw APIError.message("locations must be a list", status: 400) }
+            guard list.count <= 10 else { throw APIError.message("a patch can keep at most 10 locations", status: 400) }
+            lastLocations = list
+            placeEdits[slug] = list.enumerated().map { index, row in
+                var row = row
+                if index == 0 { row["id"] = "" } else if (row["id"] as? String ?? "").isEmpty { row["id"] = "place-\(index)" }
+                return row
+            }
+            return serialize(["locations": placeEdits[slug]!])
+        case ("PUT", "invite-link"):
+            try adminOnly()
+            guard let days = fields["days"] as? Int, [1, 7, 30].contains(days) else { throw APIError.message("days must be 1, 7 or 30", status: 400) }
+            inviteLinkDays = days
+            return invitesJSON()
+        case ("DELETE", "invite-link"):
+            try adminOnly()
+            inviteLinkDays = nil
+            return invitesJSON()
+        case ("POST", "invite-emails"):
+            try adminOnly()
+            inviteEmails = ((fields["emails"] as? [String]) ?? []) + inviteEmails
+            return invitesJSON()
+        case ("DELETE", "invite-emails") where parts.count == 4:
+            try adminOnly()
+            inviteEmails.removeAll { "mail-\($0)" == parts[3] }
+            return invitesJSON()
+        case ("PATCH", "members") where parts.count == 4 && (fields["title"] != nil || fields["patch_name"] != nil):
+            try adminOnly()
+            if let title = fields["title"] as? String { labels[slug, default: [:]][parts[3]] = title }
+            if fields["patch_name"] != nil { namesHere[slug]?[parts[3]] = nil }
+            return "{}"
+        default: return nil
+        }
+    }
+
     // MARK: Patch admin
 
     /// The Film Club's membership, which a `--preview-admin` launch keeps:
@@ -3517,7 +3924,8 @@ enum PreviewData {
     private static func clubJSON(_ row: ClubRow, message: Bool) -> [String: Any] {
         var object: [String: Any] = [
             "id": row.id, "user_id": row.userId, "node_id": adminSlug, "role": row.role, "status": row.status,
-            "joined_at": stamp(minutesAgo: row.minutesAgo), "username": row.username, "display_name": row.name, "avatar_url": "",
+            "joined_at": stamp(minutesAgo: row.minutesAgo), "username": row.username, "display_name": namesHere[adminSlug]?[row.userId] ?? row.name, "avatar_url": "",
+            "patch_name": namesHere[adminSlug]?[row.userId] ?? "", "title": labels[adminSlug]?[row.userId] ?? "", "title_declined": false,
         ]
         if message && !row.message.isEmpty { object["join_message"] = row.message }
         if row.status == "banned", let days = row.bannedForDays { object["banned_until"] = stamp(minutesAgo: -days * 24 * 60) }
@@ -3990,14 +4398,19 @@ enum PreviewData {
         if method == "POST", path == "users/me/suspension/appeal" { return try appealWrite(fields) }
         if suspended && !suspendedMayReach(method, path) { throw suspendedRefusal }
         if let answer = try invitationWrite(method, path) { return answer }
+        if let answer = try placeWrite(method, path, fields: fields) { return answer }
         if let answer = try claimWrite(method, path, fields: fields) { return answer }
         if let answer = try adminWrite(method, path, fields: fields) { return answer }
         if let answer = try eventWrite(method, path, fields: fields) { return answer }
         if let answer = try peopleWrite(method, path, fields: fields) { return answer }
         if let answer = try blockWrite(method, path) { return answer }
+        if let answer = try markWrite(method, path) { return answer }
+        if let answer = try seriesWrite(method, path, fields: fields) { return answer }
+        if let answer = try linkWrite(method, path, fields: fields) { return answer }
         if let answer = try notificationWrite(method, path) { return answer }
         if let answer = try governanceWrite(method, path, fields: fields) { return answer }
         if let answer = try noticeboardWrite(method, path, fields: fields) { return answer }
+        if let answer = try HelpPreviewData.write(method, path, fields: fields, signedIn: signedIn, role: role) { return answer }
         if let answer = try accountWrite(method, path, fields: fields) { return answer }
         guard method == "POST" else { throw APIError.status(405) }
         return try post(path, body: body ?? Data())
@@ -4006,6 +4419,7 @@ enum PreviewData {
     private static func post(_ path: String, body: Data) throws -> String {
         let fields = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
         switch path {
+        case "label/message": return #"{"ok":true}"#
         case "auth/magic-link":
             return #"{"status":"ok"}"#
         case "auth/magic-link/verify":
@@ -4082,7 +4496,7 @@ enum PreviewData {
     }
 
     private static func read<T: Decodable>(_ path: String, query: [URLQueryItem]) throws -> T {
-        let patch = #"{"id":"demo-patch","name":"Common Thread Studio","slug":"common-thread","description":"A place to make things and meet your neighbors. Open studio evenings, shared tools, and room for your next idea.","tags":["craft","community"],"member_count":12,"follower_count":34,"upcoming_event_count":4,"appearance":{"palette":"anthem","block":"ohioStar","rotation":90,"icon":"scissors"},"address":"12 Example Street","latitude":40.04,"longitude":-76.3,"website":"https://commonthread.example.org","links":[{"url":"https://makers.example.org/common-thread","label":"Our makers’ directory"}],"did":"did:web:commonthread.example.org","visibility":"public","public_member_list":"everyone","public_governance_record":"everyone","timezone":"America/New_York","accept_event_suggestions":false,"follower_permissions":{"events":true,"proposals":true,"charters":false,"members":true}}"#
+        let patch = #"{"id":"demo-patch","name":"Common Thread Studio","slug":"common-thread","description":"A place to make things and meet your neighbors. Open studio evenings, shared tools, and room for your next idea.","tags":["craft","community"],"member_count":12,"follower_count":34,"upcoming_event_count":4,"appearance":{"palette":"anthem","block":"ohioStar","rotation":90,"icon":"scissors"},"address":"12 Example Street","latitude":40.04,"longitude":-76.3,"website":"https://commonthread.example.org","links":[{"url":"https://makers.example.org/common-thread","label":"Our makers’ directory"}],"did":"did:web:commonthread.example.org","visibility":"public","nonprofit":true,"public_member_list":"everyone","public_governance_record":"everyone","timezone":"America/New_York","accept_event_suggestions":false,"follower_permissions":{"events":true,"proposals":true,"charters":false,"members":true}}"#
         let second = ##"{"id":"demo-patch-2","name":"The Listening Room","slug":"listening-room","description":"Independent music in good company.","tags":["music","venue"],"visibility":"public","public_member_list":"nobody","public_governance_record":"everyone","member_count":8,"follower_count":15,"appearance":{"block":{"grid":3,"colors":{"0,1":[1],"0,2":[2],"1,0":[1],"1,2":[1],"2,0":[2],"2,1":[1]}},"rotation":0,"bundle":["#2E7D5B","#204B4B","#D9D6AF","#D89E13"]},"timezone":"America/New_York","accept_event_suggestions":true,"follower_permissions":{"events":true,"proposals":false,"charters":false,"members":true}}"##
         let extras = extraNames.enumerated().map { index, name in
             // One patch has left this quilt, so a list has something to wear
@@ -4110,8 +4524,8 @@ enum PreviewData {
         let listeningOverview = #"{"rules":{"decision_method":"majority","quorum_percent":0,"default_vote_duration_hours":168,"leadership_model":"maintainer","leadership_venue":"patchwork","proposal_venue":"patchwork"},"admins":[],"admins_withheld":true,"proposals_withheld":false,"election":null,"seats":[],"next_term_end":"","next_contest_opens":"","membership_policy":"open","member_count":8,"document_count":0,"open_proposals":1,"passed_proposals":0,"rejected_proposals":0,"needs_vote":0}"#
         let withheldOverview = #"{"rules":{"decision_method":"admin","leadership_model":"maintainer","leadership_venue":"patchwork","proposal_venue":"patchwork"},"admins":[],"admins_withheld":true,"proposals_withheld":true,"election":null,"seats":[],"next_term_end":"","next_contest_opens":"","membership_policy":"invite_only","member_count":8,"document_count":0,"open_proposals":0,"passed_proposals":0,"rejected_proposals":0,"needs_vote":0}"#
         let record = #"{"items":[{"kind":"vote","at":"2026-08-14T12:00:00Z","title":"Amend the studio hours","link":"/patches/common-thread/governance/demo-proposal-3","outcome":"carried"},{"kind":"vote","at":"2026-06-08T12:00:00Z","title":"Buy a second kiln","outcome":"lapsed"},{"kind":"direct","at":"2026-04-02T12:00:00Z","title":"Publish the charter","outcome":"applied","actor":"Rowan Hale"},{"kind":"council","at":"2026-03-12T12:00:00Z","title":"Council chosen at the March meeting","names":["Kit Moreno"],"stood_down":["Sam Okafor"],"entered_in_error":true},{"kind":"council","at":"2026-03-05T12:00:00Z","title":"Council chosen at the March meeting","names":["Ana Lindqvist","Kit Moreno"],"stood_down":["Sam Okafor"]},{"kind":"seat","at":"2026-02-20T12:00:00Z","title":"A seat was added","outcome":"seat_added","actor":"Rowan Hale","seats":3}],"public_governance_record":"everyone"}"#
-        let json: String
-        if let governed = try adminRead(path, query: query) ?? governanceRead(path, query: query) ?? noticeboardRead(path, query: query) ?? peopleRead(path, query: query) ?? personRead(path) ?? blockRead(path) ?? claimRead(path) { json = governed } else {
+        var json: String
+        if let governed = try placeRead(path) ?? adminRead(path, query: query) ?? governanceRead(path, query: query) ?? noticeboardRead(path, query: query) ?? HelpPreviewData.read(path, query: query, signedIn: signedIn, role: role) ?? peopleRead(path, query: query) ?? personRead(path) ?? blockRead(path) ?? claimRead(path) { json = governed } else {
         switch path {
         case "instance": json = #"{"name":"Sample quilt","description":"A fictional quilt for exploring the native app.","geography":{"timezone":"America/New_York","latitude":40.04,"longitude":-76.3},"neighbor_quilts":[{"name":"Neighbor quilt","url":"https://neighbor.example.org"}],"stats":{"node_count":12,"event_count":34,"member_count":5},"version":"v0.0.0-preview","submissions_enabled":true,"email_enabled":true,"ai_disclosure":"\#(aiRequired ? "required" : "optional")"}"#
         case "label": json = ###"{"published":true,"stewards":[{"username":"samplesteward","display_name":"Sample Steward","avatar_url":"","blurb":"Keeps the lights on and answers the email."}],"prose":"## Why this exists\n\nThis quilt is fictional, and so is everything on this page. It is here so the app has something to draw.\n\nThe figures below are **made up**, and *nobody* is billed for them. Even `code` and ***both at once*** are only here to be looked at.\n\n- No real money changes hands.\n- No real person is named.","cost_items":[{"service":"Sample Hosting","purpose":"the server (where all this lives)","why":"invented, for the preview","amount_minor":1200,"period":"monthly"},{"service":"Sample Domain","purpose":"the address","why":"also invented","amount_minor":1800,"period":"yearly"}],"currency":"USD","total_monthly_minor":1350,"stale":true,"stated_on":"2026-01-01","version":"v0.0.0-preview","federation":false,"multi_quilt":false,"support_url":"https://example.org/support","feedback_url":"https://example.org/feedback","seamripped_from_name":"","seamripped_from_url":""}"###
@@ -4140,8 +4554,8 @@ enum PreviewData {
         // reader is to it only where there is a session (see `relation`).
         // `viewer_trusted` is always stated and only ever true on an unclaimed
         // patch; the fixture reader holds no trusted-contributor grant.
-        case "nodes/common-thread": json = "{\"node\":\(node(patch, slug: "common-thread")),\"is_unclaimed\":false,\"lining_status\":\"diverged\",\"viewer_trusted\":false}"
-        case "nodes/listening-room": json = "{\"node\":\(node(second, slug: "listening-room")),\"is_unclaimed\":false,\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
+        case "nodes/common-thread": json = "{\"node\":\(node(patch, slug: "common-thread"))\(placesJSON("common-thread", patch)),\"is_unclaimed\":false,\"lining_status\":\"diverged\",\"viewer_trusted\":false}"
+        case "nodes/listening-room": json = "{\"node\":\(node(second, slug: "listening-room"))\(placesJSON("listening-room", second)),\"is_unclaimed\":false,\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
         case "me/nodes":
             guard signedIn else { throw APIError.unauthenticated }
             json = myNodes
@@ -4184,6 +4598,7 @@ enum PreviewData {
             json = gazetteer(query)
         case "tags": json = #"[{"name":"craft","motif":"scissors","node_count":3},{"name":"music","motif":"musicNotes","node_count":6},{"name":"venue","motif":"buildings","node_count":1},{"name":"community","node_count":6},{"name":"archive","node_count":0}]"#
         case "events": json = eventsPage(query)
+        case "users/me/muted-patches": json = try mutedJSON()
         case "nodes/common-thread/members": json = members
         case "nodes/listening-room/members": json = withheldMembers
         case "nodes/listening-room/governance": json = #"{"items":[],"published_only":true}"#
@@ -4199,11 +4614,16 @@ enum PreviewData {
         case "nodes/listening-room/governance/record": json = #"{"items":[],"public_governance_record":"everyone"}"#
         default:
             if let event = events.first(where: { "events/\($0.id)" == path }) { json = event.json }
+            else if path.hasPrefix("event-series/") {
+                let parts = path.split(separator: "/").map(String.init)
+                if parts.count == 3, parts[2] == "links" { json = #"{"links":[]}"# }
+                else { json = seriesJSON(try seriesDate(parts.count == 2 ? parts[1] : "")) }
+            }
             // A pending suggestion is readable by its submitter and nobody
             // else, and it is on no list (the server's `GetEvent` rule).
             else if let event = everyEvent.first(where: { "events/\($0.id)" == path }), signedIn { json = event.json }
             else if let made = madePatches.first(where: { "nodes/\($0.slug)" == path && $0.status != "pending_review" }) {
-                json = "{\"node\":\(node(madeJSON(made), slug: made.slug)),\"is_unclaimed\":\(made.status == "unclaimed"),\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
+                json = "{\"node\":\(node(madeJSON(made), slug: made.slug))\(placesJSON(made.slug, madeJSON(made))),\"is_unclaimed\":\(made.status == "unclaimed"),\"lining_status\":\"pristine\",\"viewer_trusted\":false}"
             }
             else if let made = madePatches.first(where: { "nodes/\($0.slug)/members" == path && $0.status == "active" }) {
                 // The founder, as the one admin a new patch has, and nobody
@@ -4216,10 +4636,13 @@ enum PreviewData {
                                   "next_cursor": "", "member_count": 1, "follower_count": 0, "public_member_list": "nobody"])
             }
             else if let index = Int(path.replacingOccurrences(of: "nodes/extra-", with: "")), extras.indices.contains(index) {
-                json = "{\"node\":\(node(extras[index], slug: "extra-\(index)")),\"is_unclaimed\":\(isUnclaimedExtra(index)),\"viewer_trusted\":false}"
+                json = "{\"node\":\(node(extras[index], slug: "extra-\(index)"))\(placesJSON("extra-\(index)", extras[index])),\"is_unclaimed\":\(isUnclaimedExtra(index)),\"viewer_trusted\":false}"
             }
             else { throw APIError.status(404) }
         }
+        }
+        if path.hasPrefix("nodes/"), HelpPreviewData.takes(String(path.dropFirst(6))), json.hasSuffix("}") {
+            json = String(json.dropLast()) + ",\"takes_volunteers\":true,\"takes_requests\":true}"
         }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

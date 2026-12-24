@@ -332,7 +332,8 @@ struct InviteMembersView: View {
                     } footer: {
                         Text(PatchAdmin.inviteHelp).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
                     }
-                    if let outcome { Section { AdminOutcomeLine(outcome: outcome, id: "inviteOutcome") } }
+                    if let outcome { Section { AdminOutcomeLine(outcome: outcome, id: "inviteOutcome").id(StatusLine.id) } }
+                    PatchInviteSections(slug: slug, patchName: session.memberships.first { $0.slug == slug }?.name ?? "this patch")
                     if !invited.isEmpty {
                         Section {
                             ForEach(invited) { row($0) }
@@ -345,6 +346,7 @@ struct InviteMembersView: View {
             .listRows()
         }
         .groundedList()
+        .scrollsToStatus(outcome?.text, anchor: nil)
         .navigationTitle("Invite a member").navigationBarTitleDisplayMode(.inline)
         .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
         .scrollDismissesKeyboard(.interactively)

@@ -56,6 +56,10 @@ struct ProposalDetailView: View {
     @State private var person: String?
     @State private var signingIn = false
     @State private var confirmingWithdraw = false
+    @State private var revising = false
+    @State private var revisions: [ProposalRevision] = []
+    /// A new proposal being written from this sense check's words.
+    @State private var raising: ProposalStart?
     @State private var withdrawBusy = false
     @State private var withdrawFailure: String?
     /// The admin's act waiting on its confirmation, the one running, and
@@ -113,6 +117,7 @@ struct ProposalDetailView: View {
     private var canNominate: Bool { acting && EventPosting.isMemberOrAdmin(standing) }
     /// Read off the full answer only: a list row carries no author id.
     private var mayWithdraw: Bool { detail != nil && acting && ProposalPosting.mayWithdraw(proposal, me: meID) }
+    private var mayRevise: Bool { detail != nil && acting && ProposalRevising.mayRevise(proposal, me: meID) }
     /// Read off the full answer only: a list row carries no `can_decide`.
     private var acts: [ProposalDeciding.Act] {
         detail == nil ? [] : ProposalDeciding.acts(proposal, standing: standing, acting: acting)
@@ -152,6 +157,13 @@ struct ProposalDetailView: View {
                             .buttonStyle(.plain)
                             .disabled(withdrawBusy)
                             .accessibilityIdentifier("proposalWithdraw")
+                        }
+                        if mayRevise {
+                            Button { revising = true } label: {
+                                Text("Edit").font(Font.pw.subheadlineMedium).inkAction("pencil").tapTarget()
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("proposalRevise")
                         }
                         if let withdrawFailure { refusal(withdrawFailure, id: "withdrawFailure") }
                         if !acts.isEmpty { decisionActs }
@@ -196,6 +208,8 @@ struct ProposalDetailView: View {
                     } else if VoteRules.showsVoteSection(proposal) {
                         voteSection(scroller)
                     }
+                    if OutcomeNote.shows(on: proposal) { ProposalOutcomesSection(proposal: proposal, api: api) { await load() } }
+                    RevisionHistorySection(proposal: proposal, revisions: revisions)
                     discussion
                 }
                 // Last, so it never pushes the vote below the screen.
@@ -258,6 +272,10 @@ struct ProposalDetailView: View {
                 session.signedOut()
             }
         }
+        .quiltSheet(isPresented: $revising) {
+            ReviseProposalSheet(proposal: proposal, api: api) { await load(); changed() }
+        }
+        .startsProposal($raising, quilt: quilt, close: close)
         .signInGate($signingIn)
         .personDestination($person, quilt: quilt, close: close)
         .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
@@ -652,6 +670,15 @@ struct ProposalDetailView: View {
             .fixedSize(horizontal: false, vertical: true)
             if let senseFailure { refusal(senseFailure, id: "senseFailure") }
             if sense.open && !canAnswer { senseOutsiderLine }
+            if canNominate, let slug, SenseRules.rowWord(proposal) != "withdrawn" {
+                Button {
+                    raising = ProposalStart(slug: slug, title: proposal.title, body: proposal.body ?? "", origin: .senseCheck)
+                } label: {
+                    Text("Raise as a proposal").font(Font.pw.subheadlineMedium).inkAction("arrow.up.doc").tapTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("senseRaise")
+            }
         } header: {
             heading("Sense check").accessibilityIdentifier("senseSection")
         }
@@ -842,7 +869,7 @@ struct ProposalDetailView: View {
                     save(comment)
                 } cancel: { editing = nil; editText = "" }
             } else {
-                MarkdownText(source: comment.body, base: quilt.url)
+                MarkdownText(source: comment.body, base: quilt.url, mentions: comment.mentions ?? [])
                     .font(Font.pw.body).foregroundStyle(Color.pwText)
             }
             reactions(comment)
@@ -861,34 +888,9 @@ struct ProposalDetailView: View {
         .accessibilityIdentifier(row.depth == 0 ? "commentRow" : "replyRow")
     }
 
-    @ViewBuilder private func reactions(_ comment: ProposalComment) -> some View {
-        let chips = Discussion.chips(comment.reactions, canReact: canDiscuss)
-        if !chips.isEmpty {
-            FlowLayout(spacing: 6) {
-                ForEach(chips, id: \.emoji) { chip in
-                    let key = comment.id + chip.emoji
-                    Button { toggle(chip, on: comment) } label: {
-                        HStack(spacing: 4) {
-                            Text(chip.emoji)
-                            if chip.count > 0 {
-                                Text("\(chip.count)").font(Font.pw.footnoteSemibold).foregroundStyle(Color.pwText)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 32)
-                        .background(chip.me ? Color.pwAccent.opacity(0.14) : Color.pwGround, in: Capsule())
-                        .overlay(Capsule().strokeBorder(chip.me ? Color.pwAccent : Color.pwBorder, lineWidth: 1))
-                        .opacity(reacting.contains(key) ? 0.5 : 1)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canDiscuss || reacting.contains(key))
-                    .accessibilityLabel("\(Discussion.name(chip.emoji)), \(chip.count)")
-                    .accessibilityValue(chip.me ? "Yours" : "")
-                    .accessibilityIdentifier("reaction-\(chip.emoji)")
-                }
-            }
+    private func reactions(_ comment: ProposalComment) -> some View {
+        ReactionChips(reactions: comment.reactions, canReact: canDiscuss, busy: { reacting.contains(comment.id + $0) }) {
+            toggle($0, on: comment)
         }
     }
 
@@ -953,11 +955,14 @@ struct ProposalDetailView: View {
     }
 
     private func inlineField(_ prompt: String, text: Binding<String>, id: String) -> some View {
-        TextField(prompt, text: text, axis: .vertical)
-            .lineLimit(2...8)
-            .fieldStyle()
-            .focused($typing, equals: id)
-            .accessibilityIdentifier(id)
+        VStack(alignment: .leading, spacing: 0) {
+            TextField(prompt, text: text, axis: .vertical)
+                .lineLimit(2...8)
+                .fieldStyle()
+                .focused($typing, equals: id)
+                .accessibilityIdentifier(id)
+            MentionSuggestions(text: text, slug: slug, api: api)
+        }
     }
 
     private func inlineActions(primary: String, enabled: Bool, id: String, act: @escaping () -> Void, cancel: @escaping () -> Void) -> some View {
@@ -988,6 +993,7 @@ struct ProposalDetailView: View {
                 .fieldStyle()
                 .focused($typing, equals: "commentField")
                 .accessibilityIdentifier("commentField")
+            MentionSuggestions(text: $draft, slug: slug, api: api)
             HStack {
                 Spacer(minLength: 0)
                 Button { post(draft, parent: nil) } label: {
@@ -1076,6 +1082,8 @@ struct ProposalDetailView: View {
             detail = answer
             error = nil
             notPublic = false
+            // Absent or refused, there is simply no history to show.
+            revisions = (try? await api.revisions(proposal: initial.id)) ?? revisions
             await readPermissions()
         } catch APIError.unauthenticated {
             session.signedOut()

@@ -135,6 +135,8 @@ enum NotificationIcon {
         // any other line in the list.
         ("account.", "shield"),
         ("report.", "shield"),
+        ("help.", "hand.raised"),
+        ("label.", "envelope"),
     ]
     static func symbol(for type: String) -> String {
         table.first { type.hasPrefix($0.prefix) }?.symbol ?? "bell"
@@ -193,8 +195,15 @@ enum NotificationLink {
         /// else the link reaches is decided where the reader is known.
         case noticeReports(slug: String)
         case notice(slug: String, id: String)
+        /// "Lend a hand", at one of its sections; asking for a hand; and one
+        /// request for help.
+        case lendAHand(slug: String, section: HelpSection?)
+        case askForAHand(slug: String)
+        case helpRequest(slug: String, id: String)
         case event(id: String)
         case remotePatch(host: String, slug: String)
+        /// The quilt's feedback form, where an admin's answer points.
+        case feedback
         /// A person's profile. No notification the server sends today
         /// points at one, but a link that did would open it here.
         case person(username: String)
@@ -221,6 +230,8 @@ enum NotificationLink {
                 case "members": return query(raw, "status") == "pending" ? .joinRequests(slug: slug) : .members(slug: slug)
                 case "governance": return .governance(slug: slug)
                 case "noticeboard": return .noticeboard(slug: slug)
+                case "lend-a-hand": return .lendAHand(slug: slug, section: nil)
+                case "ask-for-a-hand": return .askForAHand(slug: slug)
                 case "claim", "setup": return .claim(slug: slug)
                 default: break
                 }
@@ -230,6 +241,12 @@ enum NotificationLink {
                 // `/noticeboard/new` is the web's compose page, which here
                 // is a sheet over the board; anything else is a notice's id.
                 return parts[3] == "new" ? .noticeboard(slug: slug) : .notice(slug: slug, id: parts[3])
+            case 4 where parts[2] == "lend-a-hand":
+                return .lendAHand(slug: slug, section: HelpSection(rawValue: parts[3]))
+            case 4 where parts[2] == "help":
+                // `/help/new` is a coordinator's form, which here is a sheet
+                // over the requests.
+                return parts[3] == "new" ? .lendAHand(slug: slug, section: .requests) : .helpRequest(slug: slug, id: parts[3])
             case 4 where parts[2] == "governance":
                 // The live server spells a proposal `/governance/{id}` and a
                 // charter `/governance/docs/{id}`; a four-part path whose
@@ -241,6 +258,7 @@ enum NotificationLink {
                 if parts[3] == "docs" { return .document(slug: slug, id: parts[4]) }
             default: break
             }
+        case "feedback" where parts.count == 1: return .feedback
         case "events":
             if parts.count == 2, !parts[1].isEmpty { return .event(id: parts[1]) }
         case "users":
@@ -670,7 +688,11 @@ extension NotificationLink.Destination {
         // The notice's screen reads itself, and is the one that knows how to
         // say it was taken down — so it is pushed on its id.
         case .notice(_, let id): return .notice(Notice(id: id))
+        case .lendAHand(let slug, let section): return .lendAHand(try await patch(slug), section)
+        case .askForAHand(let slug): return .askForAHand(try await patch(slug))
+        case .helpRequest(let slug, let id): return .helpRequest(try await patch(slug), id)
         case .event(let id): return .event(try await session.api.get("events/\(id)"))
+        case .feedback: return .feedback
         case .remotePatch(let host, let slug): return .remote(host: host, slug: slug)
         // The profile reads itself, and is the one that knows how to say
         // there is nobody by that name.
@@ -698,7 +720,11 @@ struct RouteScreen: View {
         case .noticeboard(let patch): PatchNoticeboard(quilt: session.quilt, patch: patch)
         case .noticeReports(let slug): NoticeReportsView(slug: slug)
         case .notice(let notice): NoticeDetailView(quilt: session.quilt, initial: notice)
+        case .lendAHand(let patch, let section): LendAHandView(quilt: session.quilt, patch: patch, opening: section)
+        case .askForAHand(let patch): AskForAHandView(quilt: session.quilt, patch: patch)
+        case .helpRequest(let patch, let id): HelpRequestView(quilt: session.quilt, id: id, patch: patch)
         case .event(let event): EventDetail(quilt: session.quilt, initial: event)
+        case .feedback: FeedbackView()
         case .remote(let host, let slug): RemotePatchView(host: host, slug: slug)
         case .preferences: NotificationPreferencesView()
         case .person(let username): PersonProfile(quilt: session.quilt, username: username)
@@ -724,8 +750,12 @@ enum NotificationRoute: Hashable {
     case noticeboard(Patch)
     case noticeReports(String)
     case notice(Notice)
+    case lendAHand(Patch, HelpSection?)
+    case askForAHand(Patch)
+    case helpRequest(Patch, String)
     case event(PatchworkEvent)
     case remote(host: String, slug: String)
+    case feedback
     /// Not a notification's destination: the menu's door to the preferences.
     case preferences
     case person(String)

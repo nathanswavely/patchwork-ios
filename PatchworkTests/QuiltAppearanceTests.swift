@@ -224,16 +224,4 @@ final class QuiltAppearanceTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(unbroken[0].lines, 2)
         XCTAssertEqual(measurer.shapes("Zine").count, 1)
     }
-
-    func testSeamsAreStrokedOnceAndTheEdgeWearsTheBinding() {
-        let tiles = [QuiltLayout.Tile(id: "a", x: 0, y: 0, size: 1), QuiltLayout.Tile(id: "b", x: 1, y: 0, size: 1)]
-        let paths = CanvasScrollView.seamPaths(tiles, minX: 0, minY: 0, unit: 10, pad: 0)
-        func segments(_ path: CGPath) -> Int {
-            var moves = 0
-            path.applyWithBlock { if $0.pointee.type == .moveToPoint { moves += 1 } }
-            return moves
-        }
-        XCTAssertEqual(segments(paths.interior), 7, "the shared seam is one segment, not two")
-        XCTAssertEqual(segments(paths.outer), 6, "the binding runs along the six outer segments")
-    }
 }

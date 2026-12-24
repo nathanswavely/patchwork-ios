@@ -65,7 +65,7 @@ struct EventList: View {
             Section {
                 ForEach(filtered) { event in
                     NavigationLink { EventDetail(quilt: quilt, initial: event, close: close) } label: {
-                        EventRow(event: event)
+                        EventRow(event: event, on: slug)
                     }.accessibilityIdentifier("eventRow")
                 }
             } header: { Text("Coming up") }
@@ -73,6 +73,8 @@ struct EventList: View {
                 Button("Load more events") { Task { await load(after: cursor) } }.disabled(loading)
             }
             if loading { ProgressView("Loading events…") }
+            // Where a mute has its only effect, so where each can be lifted.
+            if slug == nil && scope == .whole { MutedPatchesSection() }
             if let error {
                 Section {
                     Text(error).foregroundStyle(Color.pwTextMuted)
@@ -204,11 +206,15 @@ struct EventList: View {
     }
 }
 
-/// A row states the four facts a person scans for — when, what, where, and
-/// whose — and wears a tier chip only where the event is not everyone's.
+/// A row leads with a calendar square and states the facts a person scans
+/// for — when, what, where, and whose — with whatever else the event says
+/// about itself as quiet words under the title (web `EventListRow.svelte`).
 struct EventRow: View {
     let event: PatchworkEvent
+    /// The patch whose own calendar this row is on.
+    var on: String? = nil
     @EnvironmentObject private var session: QuiltSession
+    @Environment(\.dynamicTypeSize) private var textSize
     /// The host, from the whole tree rather than the scoped one, so a lens on
     /// the quilt never strips a row of its mark.
     private var host: Patch? {
@@ -216,21 +222,30 @@ struct EventRow: View {
         return session.wholeQuilt.first { $0.slug == slug } ?? session.patches.first { $0.slug == slug }
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            // The date is the row's own emphasis, and emphasis is weight
-            // here rather than colour: the tint means "you can press this".
-            Text(event.shortDateLabel).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(event.title).font(Font.pw.headline)
-                EventTierChip(event: event)
-                // One tag for the whole row, words or image (the web's
-                // `listAiValue`); the event's own page says which.
-                if AIUse.generated(event.aiUse) || AIUse.generated(event.imageAi) { MadeWithAITag() }
+        // At the accessibility sizes a square beside the words would leave
+        // the words a sliver, so the date is a line of its own there.
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(event.shortDateLabel).font(Font.pw.subheadlineSemibold).foregroundStyle(Color.pwText)
+                facts
             }
+            .padding(.vertical, 5)
+        } else {
+            HStack(alignment: .top, spacing: 12) {
+                EventDateSquare(event: event)
+                facts
+            }
+            .padding(.vertical, 5)
+        }
+    }
+    private var facts: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(event.title).font(Font.pw.headline).calledOff(event.cancelled)
+            if EventRowFacts.any(event) { FlowLayout(spacing: 6) { EventRowFacts(event: event) } }
             if let location = event.location, !location.isEmpty {
                 Text(location).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted).lineLimit(2)
             }
-            if let name = event.nodeName {
+            if let hosts = event.hostsLine(on: on) {
                 HStack(spacing: 6) {
                     // The host's own mark — its identity colour and motif,
                     // the disc its card and tile wear — so a row says whose
@@ -239,11 +254,15 @@ struct EventRow: View {
                     if let host {
                         MotifDisc(patch: host, tagMotifs: session.tagMotifs, side: 16, colorMode: session.colorMode)
                     }
-                    Text(name).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
-                    if event.communitySubmitted { EventBadge(text: "Community-submitted") }
+                    Text(hosts.names).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted).lineLimit(1)
+                    if hosts.more > 0 {
+                        Text("+\(hosts.more)").font(Font.pw.captionSemibold).foregroundStyle(Color.pwTextMuted)
+                            .accessibilityLabel("and \(hosts.more) more")
+                    }
                 }
             }
-        }.padding(.vertical, 5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -340,8 +359,16 @@ struct EventDetail: View {
     @State private var detail: PatchworkEvent?
     @State private var error: String?
     @State private var openingHost = false
-    @State private var editing = false
+    @State private var editing: EventEditPlan?
+    @State private var choosingEdit = false
     @State private var confirmingDelete = false
+    @State private var confirmingCancel = false
+    @State private var confirmingDetach = false
+    @State private var confirmingEnd = false
+    @State private var seriesHosts: [SeriesLink] = []
+    /// The date this page moved on to, when a change to a whole series took
+    /// the one it was opened on off the calendar.
+    @State private var replacement: String?
     @State private var reporting: ReportTarget?
     @State private var acting = false
     @State private var actFailure: String?
@@ -353,6 +380,16 @@ struct EventDetail: View {
     private var answered: Bool { detail != nil && quilt.url == session.quilt.url }
     private var editDoor: EventEditing.Door { answered ? session.editDoor(for: event) : .none }
     private var mayDelete: Bool { answered && session.mayDelete(event) }
+    private var editsSeries: Bool { answered && session.mayEditSeries(event) }
+    private var inSeries: Bool { event.seriesId != nil }
+    /// Whoever edits this one event directly may mark it cancelled, on a
+    /// quilt that knows the mark. A suggester's edit goes back to review, and
+    /// the server refuses the mark from there.
+    private var mayCancel: Bool { event.$cancelledAt && event.status == "active" && editDoor.marks }
+    private var mayDetach: Bool {
+        answered && event.imported && EventEditing.managesFeeds(isInstanceAdmin: session.me?.role == "admin", standing: event.nodeSlug.flatMap(session.standing(for:)))
+    }
+    private var offersGoing: Bool { quilt.url == session.quilt.url && Going.offered(event, signedIn: session.me != nil) }
     /// Anybody signed in may report an event, as on the web.
     private var mayReport: Bool { answered && session.me != nil }
     /// The patch's ceiling on the tier, where the quilt has said it.
@@ -368,7 +405,9 @@ struct EventDetail: View {
         return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
     }
 
-    var body: some View {
+    // The page, its questions and its sheet, apart: one chain of all three
+    // is more than the compiler will type-check at once.
+    private var page: some View {
         List {
             // One Group so the rows take the card surface (see GroundedList).
             Group {
@@ -378,6 +417,7 @@ struct EventDetail: View {
                         .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("eventStatus")
+                        .id(StatusLine.id)
                 }
             }
             if event.awaitingReview {
@@ -388,26 +428,37 @@ struct EventDetail: View {
                 }
             }
             Section {
-                Text(event.title).font(Font.pw.largeTitle).fixedSize(horizontal: false, vertical: true)
+                if event.cancelled { CancelledPill() }
+                Text(event.title).font(Font.pw.largeTitle).calledOff(event.cancelled).fixedSize(horizontal: false, vertical: true)
                 hostRow
-                if !event.confirmedLinks.isEmpty || !(event.mentions ?? []).isEmpty { companions }
             }
             Section {
                 Label(event.rangeLabel(), systemImage: "calendar")
                 if let timezone = event.timezone {
                     Text(timezone.replacingOccurrences(of: "_", with: " ")).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
                 }
+                if let rule = event.repeat {
+                    Label(EventRepeat.sentence(rule, start: event.date, zone: event.zone), systemImage: "arrow.triangle.2.circlepath")
+                        .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("eventRepeat")
+                }
                 if let note = event.recurrenceNote {
                     Label(note, systemImage: "arrow.triangle.2.circlepath").font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
                 }
                 if let location = event.location, !location.isEmpty { Label(location, systemImage: "mappin.and.ellipse") }
+                if let admission = event.admissionLabel {
+                    Label(admission, systemImage: "ticket").accessibilityIdentifier("eventAdmission")
+                }
             }
+            going
             if let coordinate { placeSection(coordinate) }
             if let flyer = event.flyerURL { flyerSection(flyer) }
             if let description = event.description, !description.isEmpty {
                 Section("About this event") { Text(description).textSelection(.enabled) }
             }
             acts
+            if answered { CoHostsSection(event: event, series: seriesHosts) { Task { await load() } } }
             Section {
                 // Nothing to add while a submission is still in the queue:
                 // the endpoint 404s and there is no night to keep.
@@ -431,26 +482,67 @@ struct EventDetail: View {
             }.listRows()
         }
         .groundedList()
+        .scrollsToStatus(status)
         .navigationTitle("Event").navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { ShareLink(item: permalink) }
             if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
         }
+    }
+    private var asked: some View {
+        page
         .confirmationDialog(EventEditing.deleteQuestion(pending: event.awaitingReview),
                             isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button(EventEditing.deleteLabel(pending: event.awaitingReview), role: .destructive) { delete() }
+            Button(EventEditing.deleteLabel(pending: event.awaitingReview, ofSeries: inSeries), role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(EventEditing.deleteMessage(pending: event.awaitingReview))
         }
+    }
+    var body: some View {
+        asked
+        // The calendar app's own question about a repeating event.
+        .confirmationDialog("This is a repeating event", isPresented: $choosingEdit, titleVisibility: .visible) {
+            Button("Edit this date") { editing = .date }
+            Button("Edit this date and later ones") { editSeries(.fromHere) }
+            Button("Edit every date") { editSeries(.all) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Mark this event cancelled?", isPresented: $confirmingCancel, titleVisibility: .visible) {
+            Button("Mark cancelled", role: .destructive) { setCancelled(true) }
+            Button("Not now", role: .cancel) {}
+        } message: {
+            Text("It stays on the calendar and says it is cancelled. Nobody is notified.")
+        }
+        .confirmationDialog("Stop repeating?", isPresented: $confirmingEnd, titleVisibility: .visible) {
+            Button("Remove the upcoming dates", role: .destructive) { endSeries() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every upcoming date comes off the calendar. Dates that already happened stay.")
+        }
+        .confirmationDialog("Detach this event from its calendar?", isPresented: $confirmingDetach, titleVisibility: .visible) {
+            Button("Detach") { detach() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It becomes an ordinary event that you can edit here, and stops updating with the source calendar.")
+        }
         .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
-        .quiltSheet(isPresented: $editing) {
-            EventFormSheet(editing: event, door: editDoor, followersAllowed: followersAllowed) { updated in
-                // Back in review says so on the form's own card, and then
-                // in the banner here; anything else is the web's toast.
-                status = updated.awaitingReview ? nil : "Event updated"
-                session.eventsChanged()
-                Task { await load() }
+        .quiltSheet(item: $editing) { plan in
+            switch plan {
+            case .date:
+                EventFormSheet(editing: event, door: editDoor, followersAllowed: followersAllowed) { updated in
+                    // Back in review says so on the form's own card, and then
+                    // in the banner here; anything else is the web's toast.
+                    status = updated.awaitingReview ? nil : "Event updated"
+                    session.eventsChanged()
+                    Task { await load() }
+                }
+            case .series(let series, let scope, let hosts):
+                EventFormSheet(series: series, scope: scope, date: event, coHosts: hosts, followersAllowed: followersAllowed) { saved in
+                    status = scope == .fromHere ? "This date and later ones updated" : "Every upcoming date updated"
+                    session.eventsChanged()
+                    Task { await load(or: saved.nextEventId) }
+                }
             }
         }
         .task { await load() }
@@ -462,13 +554,33 @@ struct EventDetail: View {
     /// they act on. Delete is worded the web's way — Withdraw while the
     /// event is a suggestion still waiting — and confirmed before it goes.
     @ViewBuilder private var acts: some View {
-        if editDoor != .none || mayDelete || mayReport {
+        if editDoor != .none || mayDelete || mayDetach || editsSeries || mayReport {
             Section {
+                if mayDetach {
+                    Text("This event comes from one of this patch’s calendar feeds and updates with it. To change it, edit the source calendar, or detach it to make it an ordinary event.")
+                        .font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if editDoor != .none {
-                    act("Edit", symbol: "pencil", id: "eventEdit") { editing = true }
+                    act(inSeries && !editsSeries ? "Edit this date" : "Edit", symbol: "pencil", id: "eventEdit") {
+                        if editsSeries { choosingEdit = true } else { editing = .date }
+                    }
+                }
+                if mayCancel {
+                    if event.cancelled {
+                        act("Undo cancelled", symbol: "arrow.uturn.backward", id: "eventUncancel") { setCancelled(false) }
+                    } else {
+                        act("Mark cancelled", symbol: "calendar.badge.exclamationmark", id: "eventCancel") { confirmingCancel = true }
+                    }
+                }
+                if editsSeries {
+                    act("Stop repeating", symbol: "stop.circle", id: "eventStopRepeating") { confirmingEnd = true }
+                }
+                if mayDetach {
+                    act("Detach", symbol: "personalhotspot.slash", id: "eventDetach") { confirmingDetach = true }
                 }
                 if mayDelete {
-                    act(EventEditing.deleteLabel(pending: event.awaitingReview), symbol: "trash", id: "eventDelete") {
+                    act(EventEditing.deleteLabel(pending: event.awaitingReview, ofSeries: inSeries), symbol: "trash", id: "eventDelete") {
                         confirmingDelete = true
                     }
                 }
@@ -499,6 +611,120 @@ struct EventDetail: View {
         .accessibilityIdentifier(id)
     }
 
+    /// One act over the event, then the page read again with its line.
+    private func run(_ fallback: String, done: String?, _ work: @escaping () async throws -> Void) {
+        guard !acting else { return }
+        acting = true
+        actFailure = nil
+        Task {
+            defer { acting = false }
+            do {
+                try await work()
+                status = done
+                session.eventsChanged()
+                await load()
+                if let done { AccessibilityNotification.Announcement(done).post() }
+            } catch APIError.unauthenticated {
+                session.signedOut()
+            } catch {
+                actFailure = ProposalDetailView.sentence(error, fallback: fallback)
+            }
+        }
+    }
+    private func setCancelled(_ cancelled: Bool) {
+        run("Something went wrong. Please try again.", done: cancelled ? "Marked cancelled" : "No longer cancelled") {
+            try await api.setCancelled(cancelled, event: event.id)
+        }
+    }
+    private func detach() {
+        run("Failed to detach event", done: "Detached. This is an ordinary event now.") { try await api.detachEvent(id: event.id) }
+    }
+    /// Read again rather than flipped here: a host who marks themselves
+    /// moves their own count, and the server is the one that says how.
+    private func toggleGoing() {
+        let next = event.viewerGoing != true
+        run("Could not save that", done: nil) { try await api.setGoing(next, event: event.id) }
+    }
+    /// The rule and its co-hosts are read before the form opens, because it
+    /// is filled from them. A quilt that cannot list the co-hosts is not
+    /// offered the field, and the save then asks for nothing it was not shown.
+    private func editSeries(_ scope: SeriesScope) {
+        guard !acting, let id = event.seriesId else { return }
+        acting = true
+        actFailure = nil
+        Task {
+            defer { acting = false }
+            do {
+                let series = try await api.eventSeries(id: id)
+                let hosts = (try? await api.seriesCoHosts(id)).map(CoHostRow.rows)
+                editing = .series(series, scope, hosts)
+            } catch APIError.unauthenticated {
+                session.signedOut()
+            } catch {
+                actFailure = ProposalDetailView.sentence(error, fallback: "Failed to load event")
+            }
+        }
+    }
+    private func endSeries() {
+        guard !acting, let id = event.seriesId else { return }
+        acting = true
+        actFailure = nil
+        Task {
+            defer { acting = false }
+            do {
+                let ended = try await api.endEventSeries(id: id)
+                session.eventsChanged()
+                AccessibilityNotification.Announcement(ended.line).post()
+                dismiss()
+            } catch APIError.unauthenticated {
+                session.signedOut()
+            } catch {
+                actFailure = ProposalDetailView.sentence(error, fallback: "Failed to end the repeating event")
+            }
+        }
+    }
+
+    /// The reader's own mark, and the hosts' count. Nobody is ever sent a
+    /// name, so there is nothing here that could draw a list.
+    @ViewBuilder private var going: some View {
+        let marked = event.viewerGoing == true
+        if offersGoing || event.goingCount != nil {
+            Section {
+                if offersGoing {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button(action: toggleGoing) {
+                            HStack(spacing: 6) {
+                                if marked { Image(systemName: "checkmark").font(Font.pw.subheadlineSemibold) }
+                                Text(Going.label(marked)).font(Font.pw.headline)
+                            }
+                            .foregroundStyle(marked ? Color.pwOnAccent : Color.pwText)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(marked ? Color.pwAccent : Color.clear, in: Capsule())
+                            .overlay(Capsule().strokeBorder(marked ? Color.clear : Color.pwBorder, lineWidth: 1.5))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(acting)
+                        .accessibilityAddTraits(marked ? .isSelected : [])
+                        .accessibilityIdentifier("eventGoing")
+                        Text(Going.note(marked)).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 4)
+                }
+                if let count = event.goingCount {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Going.count(count)).font(Font.pw.subheadlineMedium).foregroundStyle(Color.pwText)
+                        Text(Going.countNote).font(Font.pw.caption).foregroundStyle(Color.pwTextMuted)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("eventGoingCount")
+                }
+            }
+        }
+    }
+
     /// `DELETE events/{id}`, then away from a page about nothing. Every list
     /// that drew the event is told, and VoiceOver hears the web's toast.
     private func delete() {
@@ -526,6 +752,11 @@ struct EventDetail: View {
     @ViewBuilder private var hostRow: some View {
         if let name = event.nodeName {
             VStack(alignment: .leading, spacing: 6) {
+                // Several hosts are equals in one sentence, each name its own
+                // door (web ADR 2026-10-19); one is a row that opens it.
+                if !event.confirmedLinks.isEmpty || !(event.mentions ?? []).isEmpty {
+                    HostedByLine(event: event) { slug in Task { await open(slug: slug) } }
+                } else {
                 Button { Task { await openHost() } } label: {
                     HStack(spacing: 4) {
                         Text("Hosted by \(name)").font(Font.pw.headline)
@@ -536,6 +767,7 @@ struct EventDetail: View {
                 .disabled(event.nodeSlug == nil || openingHost)
                 .accessibilityIdentifier("eventHost")
                 .accessibilityHint("Opens this patch’s profile")
+                }
                 HStack(spacing: 6) {
                     if event.communitySubmitted { EventBadge(text: "Community-submitted") }
                     EventTierChip(event: event)
@@ -544,37 +776,6 @@ struct EventDetail: View {
                 }
             }
         }
-    }
-
-    /// "with X" — a settled handshake, and the cross-quilt mentions beside
-    /// it, which are plain doorways to somebody else's quilt.
-    private var companions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("with").font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)
-            FlowLayout(spacing: 8) {
-                ForEach(event.confirmedLinks) { link in
-                    Button {
-                        if let slug = link.nodeSlug { Task { await open(slug: slug) } }
-                    } label: {
-                        Text(link.nodeName ?? link.nodeSlug ?? "A patch").font(Font.pw.subheadlineMedium)
-                    }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.gray)
-                    .accessibilityIdentifier("eventLinkChip")
-                }
-                ForEach(event.mentions ?? []) { mention in
-                    if let url = mention.url {
-                        Link(destination: url) {
-                            HStack(spacing: 4) {
-                                Text(mention.title)
-                                Image(systemName: "arrow.up.right").font(Font.pw.caption2Semibold)
-                                Text(mention.host).font(Font.pw.caption2).foregroundStyle(Color.pwTextMuted)
-                            }.font(Font.pw.subheadlineMedium)
-                        }
-                        .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(.gray)
-                    }
-                }
-            }
-        }.padding(.vertical, 2)
     }
 
     /// The flyer, held wherever the patch keeps it; nothing here proxies the
@@ -652,9 +853,39 @@ struct EventDetail: View {
         }
     }
 
-    private func load() async {
+    /// `next` is the date to move on to when this one is gone, which a change
+    /// to a series' days can do.
+    private func load(or next: String? = nil) async {
         error = nil
-        do { detail = try await api.get("events/\(initial.id)") }
-        catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        do {
+            let read: PatchworkEvent
+            do { read = try await api.get("events/\(replacement ?? initial.id)") }
+            catch {
+                guard let next, (error as? APIError)?.httpStatus == 404 else { throw error }
+                read = try await api.get("events/\(next)")
+                replacement = next
+            }
+            detail = read
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        await loadSeriesHosts()
+    }
+    /// Asked only by somebody who speaks for some patch: the server sends a
+    /// link to the two patches it concerns and to nobody else.
+    private func loadSeriesHosts() async {
+        guard answered, let id = event.seriesId, !session.spokenFor.isEmpty else { seriesHosts = []; return }
+        seriesHosts = (try? await api.seriesCoHosts(id)) ?? []
+    }
+}
+
+/// What the edit sheet opens on: this date, or the series it follows with
+/// its co-hosts (nil where the quilt cannot list them).
+enum EventEditPlan: Identifiable {
+    case date
+    case series(EventSeries, SeriesScope, [CoHostRow]?)
+    var id: String {
+        switch self {
+        case .date: return "date"
+        case .series(let series, let scope, _): return "\(series.id)-\(scope)"
+        }
     }
 }

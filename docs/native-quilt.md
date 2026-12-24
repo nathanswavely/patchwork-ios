@@ -2193,3 +2193,14 @@ on each tick) to 0.01ms (2.7ms worst, a half-screen of views realised); a
 zoom tick's whole-quilt plan averages 0.47ms. A synthetic quilt of 600 tiles
 plans in about 2.5ms per zoom tick once the collision test was bucketed by
 area (11ms when it compared every placed pill).
+
+## The web's cloth — 2026-12-23
+
+The canvas caught up with the web's tile gap (web ADRs 2026-12-09 and 2026-12-14), lean drawing (2026-12-11), bare corner marks, motif badges and repeating-event sizing (2026-12-20). `QuiltCloth.swift` ports the lattice, gap and weave from quiltCloth.js and quiltGap.js, and `QuiltClothTests` holds it to node runs of those files. Where the app differs, it is by platform:
+
+- **The weave is a `CATiledLayer`**, not a pattern fill. The web's pattern is re-tiled on every frame of a zoom, so the web hides it for a gesture; images drawn off the main thread are only moved by one, so here it stays.
+- **Tiers are counted from a 60pt cell**, the size a phone opens at, not from a zoom of 1, so the quilt opens at exactly 5pt.
+- **The re-cut's fade is a snapshot** of the canvas over itself rather than a copy of the tiles.
+- **Role marks came with it.** They were waiting on sign-in, which has since arrived.
+
+Earlier sections that describe shared seams, a binding, discs under the marks or an undrawn cloth are the record of what was built then.
