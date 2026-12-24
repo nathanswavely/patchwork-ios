@@ -565,8 +565,8 @@ struct NoticeDetailView: View {
 struct ReportTarget: Identifiable, Hashable {
     let kind: ReportBody.Kind
     let id: String
-    /// The notice's title, or the person's name. A reply has none, and is
-    /// called "this reply".
+    /// The title of what is reported, or the patch's or person's name. A
+    /// reply has none, and is called "this reply".
     let subject: String
     var heading: String {
         switch kind {
@@ -574,6 +574,9 @@ struct ReportTarget: Identifiable, Hashable {
         case .reply: return "Report this reply"
         case .user: return "Report this person"
         case .comment: return "Report this comment"
+        case .patch: return "Report this patch"
+        case .event: return "Report this event"
+        case .proposal: return "Report this proposal"
         }
     }
     var named: String {
@@ -583,13 +586,17 @@ struct ReportTarget: Identifiable, Hashable {
         case .reply: return "this reply"
         case .comment: return "this comment"
         case .user: return title.isEmpty ? "this person" : title
+        case .patch: return title.isEmpty ? "this patch" : title
+        case .event: return title.isEmpty ? "this event" : "“\(title)”"
+        case .proposal: return title.isEmpty ? "this proposal" : "“\(title)”"
         }
     }
-    /// Who reads it. A notice or a reply goes to its patch's admins; a person
-    /// belongs to no one patch, so a report about them goes to the quilt's.
+    /// Who reads it. A notice or a reply goes to its patch's admins. A
+    /// person belongs to no one patch, and a patch, an event or a proposal is
+    /// its admins' own act, so a report about one goes to the quilt's.
     var destination: String {
         switch kind {
-        case .user: return People.reportDestination
+        case .user, .patch, .event, .proposal: return People.reportDestination
         case .comment: return Noticeboard.commentReportDestination
         case .notice, .reply: return Noticeboard.reportDestination
         }
@@ -598,7 +605,7 @@ struct ReportTarget: Identifiable, Hashable {
 
 /// The web's report dialog as a sheet: a reason from its list, room to say
 /// more, and where the report goes — the patch's own admins for what was
-/// written in its room, the quilt's admins for a person.
+/// written in its room, the quilt's admins for everything else.
 struct ReportSheet: View {
     let target: ReportTarget
     let api: PatchworkAPI

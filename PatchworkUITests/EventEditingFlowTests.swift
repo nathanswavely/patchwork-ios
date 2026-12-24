@@ -25,6 +25,14 @@ final class EventEditingFlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["eventDelete"].exists)
         XCTAssertTrue(wait(app.buttons["eventDelete"], label: "Delete"), "a published event is deleted, not withdrawn")
         capture(app, "60 Your event's acts")
+        let report = app.buttons["eventReport"]
+        XCTAssertTrue(scroll(app, to: report), "a signed-in reader can report an event")
+        report.tap()
+        XCTAssertTrue(app.staticTexts["reportHeading"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["reportHeading"].label, "Report this event")
+        app.buttons["reportSubmit"].tap()
+        XCTAssertTrue(app.staticTexts["reportSentHeading"].waitForExistence(timeout: 10))
+        app.buttons["reportDone"].tap()
         edit.tap()
 
         let heading = app.staticTexts["eventFormHeading"]

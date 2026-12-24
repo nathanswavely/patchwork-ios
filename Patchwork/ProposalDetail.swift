@@ -172,6 +172,19 @@ struct ProposalDetailView: View {
                 if detail != nil, DocumentAmending.isRulesDoc(proposal.targetDoc) {
                     RulesChangesSection(proposal: proposal)
                 }
+                if detail != nil, sameQuilt, session.me != nil {
+                    Section {
+                        Button {
+                            reporting = ReportTarget(kind: .proposal, id: proposal.id, subject: proposal.title)
+                        } label: {
+                            Text("Report").font(Font.pw.subheadlineMedium).inkAction("flag")
+                                .frame(minHeight: 30).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Report this proposal")
+                        .accessibilityIdentifier("proposalReport")
+                    }
+                }
                 if let error {
                     Section {
                         Text(error).font(Font.pw.subheadline).foregroundStyle(Color.pwTextMuted)

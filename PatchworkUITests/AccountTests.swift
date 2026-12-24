@@ -86,7 +86,10 @@ final class AccountTests: XCTestCase {
         XCTAssertTrue(app.tabBars.buttons["Dashboard"].waitForExistence(timeout: 10))
 
         openSettings(app)
-        app.buttons["settingsDelete"].tap()
+        // The last row of a list long enough to start below the screen.
+        let row = app.buttons["settingsDelete"]
+        for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp() }
+        row.tap()
         let delete = app.buttons["deleteAccount"]
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         XCTAssertFalse(delete.isEnabled, "nothing typed, nothing armed")
@@ -197,7 +200,7 @@ final class AccountTests: XCTestCase {
         let code = app.textFields["stepUpCode"]
         XCTAssertTrue(code.waitForExistence(timeout: 10), "the Confirm sheet stands before the new set")
         XCTAssertTrue(app.staticTexts["stepUpReason"].label.contains("15 minutes"))
-        XCTAssertTrue(app.buttons["stepUpSignOut"].exists, "a new sign-in is the other way through")
+        XCTAssertTrue(app.buttons["stepUpSignOut"].isHittable, "a new sign-in is the other way through, and the keyboard does not cover it")
         code.tap()
         code.typeText("ABCD-EFGH-JKM2")
         app.buttons["stepUpConfirm"].tap()

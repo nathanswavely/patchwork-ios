@@ -427,7 +427,8 @@ struct StepUpSheet: View {
                 .font(Font.pw.footnote).foregroundStyle(Color.pwTextMuted)
             if freshMinutes != nil { signOutButton }
         }
-        .onAppear { focused = true }
+        // Not where signing out would do as well: the keyboard covers that button.
+        .onAppear { if freshMinutes == nil { focused = true } }
     }
 
     private var signInAgain: some View {

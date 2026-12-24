@@ -201,7 +201,39 @@ final class GovernanceFlowTests: XCTestCase {
         capture(app, "70 A follower")
     }
 
+    func testReportAPatchAndAProposal() {
+        let app = launch(member: true)
+        let patch = app.buttons["quiltTile-common-thread"]
+        XCTAssertTrue(patch.waitForExistence(timeout: 10))
+        patch.tap()
+        app.buttons["profileOverflow"].tap()
+        XCTAssertTrue(app.buttons["patchReport"].waitForExistence(timeout: 5))
+        app.buttons["patchReport"].tap()
+        sendReport(app, heading: "Report this patch")
+        app.buttons["closePatch"].tap()
+
+        openGovernance(app, tile: "quiltTile-common-thread")
+        openProposals(app)
+        let row = proposalRow(app, "Add a Tuesday evening session")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        let report = app.buttons["proposalReport"]
+        XCTAssertTrue(scroll(app, to: report))
+        report.tap()
+        sendReport(app, heading: "Report this proposal")
+    }
+
     // MARK: Helpers
+
+    /// Sends the report as the sheet opens, and closes it.
+    private func sendReport(_ app: XCUIApplication, heading: String) {
+        let title = app.staticTexts["reportHeading"]
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.label, heading)
+        app.buttons["reportSubmit"].tap()
+        XCTAssertTrue(app.staticTexts["reportSentHeading"].waitForExistence(timeout: 10))
+        app.buttons["reportDone"].tap()
+    }
 
     private func launch(member: Bool) -> XCUIApplication {
         let app = XCUIApplication()

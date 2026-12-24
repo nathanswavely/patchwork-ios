@@ -3094,6 +3094,11 @@ enum PreviewData {
                 reportSerial += 1
                 return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
             }
+            // A patch, an event or a proposal, to the instance admins' queue.
+            if ["node", "event", "proposal"].contains(kind) {
+                reportSerial += 1
+                return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
+            }
             // A proposal's comment, for whoever can read the proposal.
             if kind == "comment" {
                 guard threads.values.contains(where: { $0.contains { $0.id == id } }) else {

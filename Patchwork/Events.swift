@@ -342,6 +342,7 @@ struct EventDetail: View {
     @State private var openingHost = false
     @State private var editing = false
     @State private var confirmingDelete = false
+    @State private var reporting: ReportTarget?
     @State private var acting = false
     @State private var actFailure: String?
     /// The last act's own sentence, in place of the web's toast.
@@ -352,6 +353,8 @@ struct EventDetail: View {
     private var answered: Bool { detail != nil && quilt.url == session.quilt.url }
     private var editDoor: EventEditing.Door { answered ? session.editDoor(for: event) : .none }
     private var mayDelete: Bool { answered && session.mayDelete(event) }
+    /// Anybody signed in may report an event, as on the web.
+    private var mayReport: Bool { answered && session.me != nil }
     /// The patch's ceiling on the tier, where the quilt has said it.
     private var followersAllowed: Bool {
         let host = (session.patches + session.wholeQuilt).first { $0.slug == event.nodeSlug }
@@ -440,6 +443,7 @@ struct EventDetail: View {
         } message: {
             Text(EventEditing.deleteMessage(pending: event.awaitingReview))
         }
+        .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
         .sheet(isPresented: $editing) {
             EventFormSheet(editing: event, door: editDoor, followersAllowed: followersAllowed) { updated in
                 // Back in review says so on the form's own card, and then
@@ -458,7 +462,7 @@ struct EventDetail: View {
     /// they act on. Delete is worded the web's way — Withdraw while the
     /// event is a suggestion still waiting — and confirmed before it goes.
     @ViewBuilder private var acts: some View {
-        if editDoor != .none || mayDelete {
+        if editDoor != .none || mayDelete || mayReport {
             Section {
                 if editDoor != .none {
                     act("Edit", symbol: "pencil", id: "eventEdit") { editing = true }
@@ -466,6 +470,11 @@ struct EventDetail: View {
                 if mayDelete {
                     act(EventEditing.deleteLabel(pending: event.awaitingReview), symbol: "trash", id: "eventDelete") {
                         confirmingDelete = true
+                    }
+                }
+                if mayReport {
+                    act("Report", symbol: "flag", id: "eventReport") {
+                        reporting = ReportTarget(kind: .event, id: event.id, subject: event.title)
                     }
                 }
                 if let actFailure {
