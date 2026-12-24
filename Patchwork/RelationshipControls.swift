@@ -19,7 +19,7 @@ struct SignInGate: ViewModifier {
     @EnvironmentObject private var session: QuiltSession
     @Binding var presented: Bool
     func body(content: Content) -> some View {
-        content.sheet(isPresented: $presented) {
+        content.quiltSheet(isPresented: $presented) {
             SignInSheet(api: session.api, quiltName: session.instance?.name ?? session.quilt.name) { user in
                 session.signedIn(user)
             }
@@ -113,8 +113,8 @@ struct RelationshipControl: View {
                 }
             }
             .padding(.top, 2)
-            .sheet(isPresented: $managing, onDismiss: { Task { await reload() } }) { YouInPatchSheet(slug: patch.slug) }
-            .sheet(isPresented: $joining) {
+            .quiltSheet(isPresented: $managing, onDismiss: { Task { await reload() } }) { YouInPatchSheet(slug: patch.slug) }
+            .quiltSheet(isPresented: $joining) {
                 // The sheet waits for the server rather than closing on the
                 // tap: whichever of the two answers comes back is the one the
                 // head is wearing by the time the sheet is gone.

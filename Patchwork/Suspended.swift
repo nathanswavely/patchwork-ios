@@ -135,7 +135,7 @@ struct SuspendedScreen: View {
                 await session.refreshAccount()
                 if session.suspendedAccount != nil { await read() }
             }
-            .sheet(item: $taker.file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
+            .quiltSheet(item: $taker.file) { file in ActivitySheet(url: file.url).ignoresSafeArea() }
         }
     }
 

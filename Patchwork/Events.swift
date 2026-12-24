@@ -90,7 +90,7 @@ struct EventList: View {
             if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
         }
         .overlay { emptyState }
-        .sheet(isPresented: $pickingRange) { CustomRangeSheet(filter: $dates, timeZone: zone) }
+        .quiltSheet(isPresented: $pickingRange) { CustomRangeSheet(filter: $dates, timeZone: zone) }
         .task { if !loaded { await load() } }
         .onChange(of: dates) { _, _ in Task { await load() } }
         .onChange(of: session.scope) { _, _ in if slug == nil { Task { await load() } } }
@@ -369,6 +369,7 @@ struct EventDetail: View {
     /// The date this page moved on to, when a change to a whole series took
     /// the one it was opened on off the calendar.
     @State private var replacement: String?
+    @State private var reporting: ReportTarget?
     @State private var acting = false
     @State private var actFailure: String?
     /// The last act's own sentence, in place of the web's toast.
@@ -389,6 +390,8 @@ struct EventDetail: View {
         answered && event.imported && EventEditing.managesFeeds(isInstanceAdmin: session.me?.role == "admin", standing: event.nodeSlug.flatMap(session.standing(for:)))
     }
     private var offersGoing: Bool { quilt.url == session.quilt.url && Going.offered(event, signedIn: session.me != nil) }
+    /// Anybody signed in may report an event, as on the web.
+    private var mayReport: Bool { answered && session.me != nil }
     /// The patch's ceiling on the tier, where the quilt has said it.
     private var followersAllowed: Bool {
         let host = (session.patches + session.wholeQuilt).first { $0.slug == event.nodeSlug }
@@ -523,7 +526,8 @@ struct EventDetail: View {
         } message: {
             Text("It becomes an ordinary event that you can edit here, and stops updating with the source calendar.")
         }
-        .sheet(item: $editing) { plan in
+        .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .quiltSheet(item: $editing) { plan in
             switch plan {
             case .date:
                 EventFormSheet(editing: event, door: editDoor, followersAllowed: followersAllowed) { updated in
@@ -550,7 +554,7 @@ struct EventDetail: View {
     /// they act on. Delete is worded the web's way — Withdraw while the
     /// event is a suggestion still waiting — and confirmed before it goes.
     @ViewBuilder private var acts: some View {
-        if editDoor != .none || mayDelete || mayDetach || editsSeries {
+        if editDoor != .none || mayDelete || mayDetach || editsSeries || mayReport {
             Section {
                 if mayDetach {
                     Text("This event comes from one of this patch’s calendar feeds and updates with it. To change it, edit the source calendar, or detach it to make it an ordinary event.")
@@ -578,6 +582,11 @@ struct EventDetail: View {
                 if mayDelete {
                     act(EventEditing.deleteLabel(pending: event.awaitingReview, ofSeries: inSeries), symbol: "trash", id: "eventDelete") {
                         confirmingDelete = true
+                    }
+                }
+                if mayReport {
+                    act("Report", symbol: "flag", id: "eventReport") {
+                        reporting = ReportTarget(kind: .event, id: event.id, subject: event.title)
                     }
                 }
                 if let actFailure {

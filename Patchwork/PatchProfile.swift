@@ -47,6 +47,7 @@ struct PatchSheet: View {
     @State private var claimInProgress = false
     /// The admin's edit of this patch, from the cover's ⋯.
     @State private var editing = false
+    @State private var reporting: ReportTarget?
     /// How much of the first glimpse shows under the head at rest: enough for
     /// its rule, its title and a line of it, cut off. The cut is the invitation.
     private let peek: CGFloat = 96
@@ -109,7 +110,7 @@ struct PatchSheet: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(item: $opened) { EventDetail(quilt: session.quilt, initial: $0, close: close) }
         }
-        .sheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
+        .quiltSheet(isPresented: $composing, onDismiss: { if let posted { opened = posted; self.posted = nil } }) {
             if case .form(let right) = eventDoor {
                 EventFormSheet(patch: patch, right: right, unclaimed: isUnclaimed, trusted: envelope?.viewerTrusted == true, zone: session.eventZone(for: patch),
                                followersAllowed: patch.followerPermissions?.events != false) { event in
@@ -120,7 +121,8 @@ struct PatchSheet: View {
             }
         }
         .signInGate($signingIn)
-        .sheet(isPresented: $editing) {
+        .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .quiltSheet(isPresented: $editing) {
             EditPatchSheet(slug: patch.slug) {
                 feedback = RelationshipFeedback(text: PatchEditing.saved, refused: false)
                 Task { await load() }
@@ -294,6 +296,11 @@ struct PatchSheet: View {
                     Label(muted ? "Unmute events" : "Mute events", systemImage: muted ? "bell" : "bell.slash")
                 }
                 .accessibilityIdentifier("muteEvents")
+            }
+            // Signed in, and not to a patch's own admin, as on the web.
+            if session.me != nil && !PatchAdmin.runs(session.standing(for: patch.slug)) {
+                Button { reporting = ReportTarget(kind: .patch, id: patch.id, subject: patch.name) } label: { Label("Report", systemImage: "flag") }
+                    .accessibilityIdentifier("patchReport")
             }
         } label: {
             Image(systemName: "ellipsis")

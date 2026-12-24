@@ -26,7 +26,7 @@ import Foundation
 struct NoticeReport: Decodable, Identifiable, Hashable {
     let id: String
     var reporterId = ""
-    /// `notice` or `reply`.
+    /// `notice`, `reply`, or `comment` for one under a proposal.
     var entityType = ""
     var entityId = ""
     var reason = ""
@@ -47,18 +47,24 @@ struct NoticeReport: Decodable, Identifiable, Hashable {
     /// What was reported is no longer there: its author took it down, or
     /// another admin did, before this report was reviewed.
     var gone = false
+    /// The proposal a reported comment sits under.
+    var proposalId = ""
+    /// The report is about the viewing admin's own comment: who reported it
+    /// is withheld, and another admin answers it.
+    var aboutYou = false
 
     init(id: String, entityType: String = "notice", entityId: String = "", reason: String = "", details: String = "",
          status: String = "pending", resolutionNote: String = "", createdAt: String = "", reporterName: String = "",
-         target: String = "", noticeId: String = "", gone: Bool = false) {
+         target: String = "", noticeId: String = "", gone: Bool = false, proposalId: String = "", aboutYou: Bool = false) {
         self.id = id; self.entityType = entityType; self.entityId = entityId; self.reason = reason
         self.details = details; self.status = status; self.resolutionNote = resolutionNote; self.createdAt = createdAt
         self.reporterName = reporterName; self.target = target; self.noticeId = noticeId; self.gone = gone
+        self.proposalId = proposalId; self.aboutYou = aboutYou
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, reporterId, entityType, entityId, reason, details, status, resolutionNote, createdAt
-        case reporterName, target, noticeId, gone
+        case reporterName, target, noticeId, gone, proposalId, aboutYou
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -71,10 +77,12 @@ struct NoticeReport: Decodable, Identifiable, Hashable {
         resolutionNote = text(.resolutionNote); createdAt = text(.createdAt)
         reporterName = text(.reporterName); target = text(.target); noticeId = text(.noticeId)
         gone = ((try? c.decodeIfPresent(Bool.self, forKey: .gone)) ?? nil) ?? false
+        proposalId = text(.proposalId)
+        aboutYou = ((try? c.decodeIfPresent(Bool.self, forKey: .aboutYou)) ?? nil) ?? false
     }
 
-    /// "notice" or "reply", for the sentences that name it.
-    var thing: String { entityType == "reply" ? "reply" : "notice" }
+    /// "notice", "reply" or "comment", for the sentences that name it.
+    var thing: String { ["reply", "comment"].contains(entityType) ? entityType : "notice" }
 }
 
 struct NoticeReportPage: Decodable {
@@ -144,6 +152,8 @@ enum NoticeReports {
     /// carries no AI answer to correct, and the server refuses it.
     static func actions(for report: NoticeReport) -> [Action] {
         if report.gone { return [.dismiss] }
+        // A comment has no notice to close and no AI answer to correct.
+        if report.entityType == "comment" { return [.dismiss, .remove] }
         return report.entityType == "reply" ? [.dismiss, .remove, .closeReplies] : Action.allCases
     }
 
@@ -169,14 +179,18 @@ enum NoticeReports {
     /// The row's head: what it is, when, and who — the web's "reported by".
     static func head(_ report: NoticeReport, now: Date = Date()) -> String {
         var parts = [report.thing.prefix(1).uppercased() + report.thing.dropFirst()]
+        if report.entityType == "comment" { parts[0] += " under a proposal" }
         let ago = NotificationTime.ago(report.createdAt, now: now)
         if !ago.isEmpty { parts.append(ago) }
+        // Nobody is shown who reported their own comment.
+        if report.aboutYou { return parts.joined(separator: " · ") }
         let name = report.reporterName.trimmingCharacters(in: .whitespacesAndNewlines)
         parts.append("reported by \(name.isEmpty ? "someone" : name)")
         return parts.joined(separator: " · ")
     }
     static let gone = "Already taken down."
-    static let intro = "Reports about notices and replies come to this patch’s admins. Three things can be done with one: dismiss it, remove what was reported, or switch replies off on the notice. A notice can also be given the Made with AI label it should have carried."
+    static let aboutYou = "This is about your comment. Another admin answers it, or the instance admins if nobody does within a day."
+    static let intro = "Reports about notices, replies and comments under proposals come to this patch’s admins. You can dismiss one, remove what was reported, or, for a notice, switch its replies off. A notice can also be given the Made with AI label it should have carried."
     /// The web's toasts.
     static let done = "Report reviewed"
     static let failed = "Could not resolve the report"

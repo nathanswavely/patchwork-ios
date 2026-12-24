@@ -591,6 +591,9 @@ enum PreviewData {
     /// generated during a preview session is too new to confirm anything
     /// until the next sign-in, exactly as on a quilt.
     private static var batchPredatesSession = true
+    /// `--preview-old-session`: the sign-in is older than the quilt's fresh
+    /// window, so a new set of codes asks for a proof (web v0.45.0).
+    private static let oldSessionLaunch = ProcessInfo.processInfo.arguments.contains("--preview-old-session")
     /// The five-minute window, as a flag.
     private static var stepUpOpen = false
     private static var unusedCodes: Int { batch.filter { !spent.contains($0) }.count }
@@ -642,6 +645,11 @@ enum PreviewData {
             accountFields = current
             return account
         case ("POST", "auth/recovery-codes"):
+            // `requireFactorPresence`, for a reader with codes and no passkey.
+            if oldSessionLaunch, unusedCodes > 0, !stepUpOpen {
+                throw refuse(403, "Confirm with a recovery code, or sign out and back in: for a few minutes after signing in you can change your passkeys and recovery codes.",
+                             code: "passkey_required", extra: ",\"fresh_signin_minutes\":15")
+            }
             let alphabet = Array(RecoveryCode.alphabet)
             let codes = (0..<10).map { _ in
                 (0..<3).map { _ in String((0..<4).map { _ in alphabet.randomElement()! }) }.joined(separator: "-")
@@ -3317,6 +3325,19 @@ enum PreviewData {
             // checks it, and to the instance admins' queue.
             if kind == "user" {
                 guard people.contains(where: { $0.id == id }) || id == me else {
+                    throw APIError.message("target entity not found", status: 404)
+                }
+                reportSerial += 1
+                return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
+            }
+            // A patch, an event or a proposal, to the instance admins' queue.
+            if ["node", "event", "proposal"].contains(kind) {
+                reportSerial += 1
+                return "{\"id\":\"report-\(reportSerial)\",\"status\":\"ok\"}"
+            }
+            // A proposal's comment, for whoever can read the proposal.
+            if kind == "comment" {
+                guard threads.values.contains(where: { $0.contains { $0.id == id } }) else {
                     throw APIError.message("target entity not found", status: 404)
                 }
                 reportSerial += 1

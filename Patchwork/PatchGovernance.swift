@@ -195,7 +195,7 @@ struct PatchGovernanceHome: View {
         }
         // The new proposal opens once the form has gone, pushed onto this
         // room's own stack, so Back is the room with it already counted.
-        .sheet(isPresented: $composing, onDismiss: { if let made { opened = made; self.made = nil } }) {
+        .quiltSheet(isPresented: $composing, onDismiss: { if let made { opened = made; self.made = nil } }) {
             ProposalFormSheet(slug: patch.slug, rules: overview?.rules, seats: overview?.seats ?? [],
                               nextContestOpens: overview?.nextContestOpens, isPatchAdmin: standing == .active(.admin),
                               asksSense: overview?.openSenseChecks != nil) { proposal in
@@ -203,7 +203,7 @@ struct PatchGovernanceHome: View {
                 stale = true
             }
         }
-        .sheet(isPresented: $changingRules, onDismiss: { if let made { opened = made; self.made = nil } }) {
+        .quiltSheet(isPresented: $changingRules, onDismiss: { if let made { opened = made; self.made = nil } }) {
             RulesChangeSheet(slug: patch.slug, isPatchAdmin: standing == .active(.admin)) { proposal in
                 made = proposal
                 stale = true
@@ -357,7 +357,7 @@ struct GovernanceDocumentList: View {
             }
             if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
         }
-        .sheet(isPresented: $writing, onDismiss: { if let made { opened = made; self.made = nil } }) {
+        .quiltSheet(isPresented: $writing, onDismiss: { if let made { opened = made; self.made = nil } }) {
             NewDocumentSheet(slug: slug) { document in
                 made = document
                 Task { await load() }
@@ -472,7 +472,7 @@ struct GovernanceDocumentDetail: View {
             }
             if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
         }
-        .sheet(isPresented: $amending, onDismiss: { if let made { opened = made; self.made = nil } }) {
+        .quiltSheet(isPresented: $amending, onDismiss: { if let made { opened = made; self.made = nil } }) {
             if let slug {
                 DocumentAmendmentSheet(slug: slug, document: document, rules: rules,
                                        isPatchAdmin: standing == .active(.admin)) { proposal in
@@ -602,7 +602,7 @@ struct PatchProposalList: View {
             }
             if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } }
         }
-        .sheet(isPresented: $composing, onDismiss: { if let made { opened = made; self.made = nil } }) {
+        .quiltSheet(isPresented: $composing, onDismiss: { if let made { opened = made; self.made = nil } }) {
             ProposalFormSheet(slug: slug, rules: rules, seats: seats, nextContestOpens: nextContestOpens,
                               isPatchAdmin: standing == .active(.admin), asksSense: asksSense) { proposal in
                 made = proposal

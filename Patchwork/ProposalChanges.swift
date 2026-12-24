@@ -454,7 +454,7 @@ private struct StartsProposal: ViewModifier {
     @State private var opened: Proposal?
     func body(content: Content) -> some View {
         content
-            .sheet(item: $start, onDismiss: { if let made { opened = made; self.made = nil } }) { start in
+            .quiltSheet(item: $start, onDismiss: { if let made { opened = made; self.made = nil } }) { start in
                 StartedProposalSheet(start: start) { made = $0 }
             }
             .navigationDestination(item: $opened) { ProposalDetailView(quilt: quilt, initial: $0, close: close) }

@@ -290,7 +290,7 @@ struct CoHostsSection: View {
                 .disabled(busy)
             }
         }
-        .sheet(isPresented: $asking) {
+        .quiltSheet(isPresented: $asking) {
             PatchPickerSheet(title: "Add a co-host", patches: offered) { patch in
                 act("Failed to request link") { try await session.api.askCoHost(.event(event.id), slug: patch.slug) }
             }
@@ -443,7 +443,7 @@ struct CoHostsField: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("formAddCoHost")
         }
-        .sheet(isPresented: $picking) {
+        .quiltSheet(isPresented: $picking) {
             PatchPickerSheet(title: "Add a co-host", patches: offered) { patch in
                 rows.append(CoHostRow(nodeId: patch.id, slug: patch.slug, name: patch.name))
             }

@@ -87,7 +87,7 @@ struct PersonProfile: View {
                 ShareLink(item: api.webURL("users/\(username)")).accessibilityIdentifier("sharePerson")
             }
         }
-        .sheet(item: $reporting) { ReportSheet(target: $0, api: api) }
+        .quiltSheet(item: $reporting) { ReportSheet(target: $0, api: api) }
         .blockSheet($blocking, reporting: $reporting, api: api)
         .task { if person == nil { await load() } }
         .refreshable { await load() }

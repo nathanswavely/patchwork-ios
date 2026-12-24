@@ -57,7 +57,7 @@ struct HelpRequestView: View {
         .toolbar { if let close { ToolbarItem(placement: .confirmationAction) { Button("Done", action: close) } } }
         .task { if request == nil { await load() } }
         .refreshable { await load() }
-        .sheet(isPresented: $declining) { declineSheet }
+        .quiltSheet(isPresented: $declining) { declineSheet }
         .confirmationDialog(confirming == .withdraw ? "Withdraw this request? Anyone helping is told." : "The coordinator is told.",
                             isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }), titleVisibility: .visible) {
             if confirming == .withdraw {

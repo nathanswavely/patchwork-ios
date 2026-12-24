@@ -107,6 +107,7 @@ final class NotificationsTests: XCTestCase {
         XCTAssertEqual(NotificationIcon.symbol(for: "event.reminder"), "mappin")
         XCTAssertEqual(NotificationIcon.symbol(for: "admin.claimed"), "wrench.and.screwdriver")
         XCTAssertEqual(NotificationIcon.symbol(for: "comment.replied"), "bubble.left")
+        XCTAssertEqual(NotificationIcon.symbol(for: "comment.reported"), "shield")
         XCTAssertEqual(NotificationIcon.symbol(for: "notice.posted"), "bubble.left")
         XCTAssertEqual(NotificationIcon.symbol(for: "remote.posted"), "heart")
         XCTAssertEqual(NotificationIcon.symbol(for: "account.warned"), "shield")

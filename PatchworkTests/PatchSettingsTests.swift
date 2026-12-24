@@ -49,6 +49,26 @@ final class PatchSettingsTests: XCTestCase {
         XCTAssertTrue(NoticeReports.head(reply, now: now).hasSuffix("reported by Juno Park"))
     }
 
+    /// Web v0.38.0: a proposal's comment comes to the same queue, where the
+    /// server takes only dismiss and remove.
+    func testAReportedCommentOpensItsProposalAndTakesTwoActions() throws {
+        let body = """
+        {"items":[{"id":"r1","entity_type":"comment","entity_id":"c-1","reason":"Spam or scam","status":"pending",
+        "reporter_name":"Juno Park","target":"Buy my DVDs","notice_id":"","proposal_id":"p-3","gone":false},
+        {"id":"r2","entity_type":"comment","entity_id":"c-2","reason":"Something else","status":"pending",
+        "reporter_name":"","target":"Mine","notice_id":"","proposal_id":"p-3","gone":false,"about_you":true}],"next_cursor":""}
+        """
+        let items = try decoder().decode(NoticeReportPage.self, from: Data(body.utf8)).items
+        XCTAssertEqual(items[0].thing, "comment")
+        XCTAssertEqual(items[0].proposalId, "p-3")
+        XCTAssertFalse(items[0].aboutYou)
+        XCTAssertEqual(NoticeReports.actions(for: items[0]), [.dismiss, .remove])
+        XCTAssertEqual(NoticeReports.Action.remove.title(items[0].thing), "Remove the comment")
+        XCTAssertTrue(NoticeReports.head(items[0]).hasPrefix("Comment under a proposal · "))
+        XCTAssertTrue(items[1].aboutYou)
+        XCTAssertFalse(NoticeReports.head(items[1]).contains("reported by"), "nobody is shown who reported their own comment")
+    }
+
     func testSomethingAlreadyTakenDownCanOnlyBeDismissed() {
         XCTAssertEqual(NoticeReports.actions(for: NoticeReport(id: "r", gone: false)), [.dismiss, .remove, .closeReplies, .label])
         XCTAssertEqual(NoticeReports.actions(for: NoticeReport(id: "r", entityType: "reply", gone: false)), [.dismiss, .remove, .closeReplies],

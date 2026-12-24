@@ -366,7 +366,7 @@ struct SuggestPatchDoor<Label: View>: View {
     var body: some View {
         Button(action: { if session.me == nil { signIn = true } else { suggesting = true } }, label: label)
             .signInGate($signIn)
-            .sheet(isPresented: $suggesting, onDismiss: {
+            .quiltSheet(isPresented: $suggesting, onDismiss: {
                 // Landing on a patch ends the search that led here, the way
                 // a found patch's own card does.
                 if session.patchWaiting { session.endSearch() }

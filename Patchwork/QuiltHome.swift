@@ -78,15 +78,16 @@ struct QuiltHome: View {
         // Letting go of the account takes its tab with it, so the selection
         // has to come home rather than point at a place that is gone.
         .onChange(of: session.me) { _, now in if now == nil, pane == .dashboard { pane = .quilt } }
-        .sheet(item: $session.docked, onDismiss: { session.sheetDismissed() }) { patch in PatchSheet(initial: patch) }
-        .sheet(isPresented: $session.switching, onDismiss: {
+        .quiltSheet(item: $session.docked, onDismiss: { session.sheetDismissed() }) { patch in PatchSheet(initial: patch) }
+        .quiltSheet(isPresented: $session.switching, onDismiss: {
             if wantsPicker { wantsPicker = false; finding = true }
         }) {
             QuiltSwitcher { wantsPicker = true; session.switching = false }
+                .environmentObject(store)
         }
-        .sheet(item: $linked, onDismiss: { session.sheetDismissed() }) { LinkedSheetView(sheet: $0) }
+        .quiltSheet(item: $linked, onDismiss: { session.sheetDismissed() }) { LinkedSheetView(sheet: $0) }
         .onChange(of: store.incoming) { _, _ in take() }
-        .sheet(isPresented: $finding) { NavigationStack { QuiltPicker(neighbors: session.instance?.neighborQuilts ?? []) } }
+        .quiltSheet(isPresented: $finding) { NavigationStack { QuiltPicker(neighbors: session.instance?.neighborQuilts ?? []) }.environmentObject(store) }
         // Said once, on the quilt the reader is left on, after Settings has gone.
         .alert("Your account has been deleted.", isPresented: $session.farewell) {
             Button("OK", role: .cancel) {}
@@ -216,7 +217,7 @@ struct QuiltHome: View {
         NavigationStack {
             EventList(quilt: session.quilt)
                 .modifier(DiscoveryToolbar(filter: $eventFiltering))
-                .sheet(isPresented: $eventFiltering) { FilterSheet() }
+                .quiltSheet(isPresented: $eventFiltering) { FilterSheet() }
         }
     }
     private var discoverPane: some View { NavigationStack { Discover() } }
@@ -233,6 +234,52 @@ struct QuiltHome: View {
     @ViewBuilder private var quiltIcon: some View {
         if let icon = session.tabIcon, let dim = session.tabIconDim { Image(uiImage: pane == .quilt ? icon : dim).renderingMode(.original) }
         else { Image(systemName: pane == .quilt ? "square.grid.2x2.fill" : "square.grid.2x2") }
+    }
+}
+
+extension View {
+    /// `.sheet`, with the quilt's session handed to the sheet by name. Every
+    /// sheet in the app goes through one of these two.
+    ///
+    /// A sheet normally inherits the environment of the view that presents
+    /// it. On macOS 27.4, running the iPhone and iPad app, SwiftUI drew a
+    /// sheet's content once before it had that environment, and the first
+    /// read of the session ended the app as soon as a patch was opened
+    /// (1.0, build 32). Handed over here, the session is there from the
+    /// first draw whatever the system does.
+    func quiltSheet<Sheet: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                 @ViewBuilder content: @escaping () -> Sheet) -> some View {
+        modifier(QuiltSheet(isPresented: isPresented, onDismiss: onDismiss, sheet: content))
+    }
+    func quiltSheet<Item: Identifiable, Sheet: View>(item: Binding<Item?>, onDismiss: (() -> Void)? = nil,
+                                                     @ViewBuilder content: @escaping (Item) -> Sheet) -> some View {
+        modifier(QuiltItemSheet(item: item, onDismiss: onDismiss, sheet: content))
+    }
+}
+
+private struct QuiltSheet<Sheet: View>: ViewModifier {
+    @EnvironmentObject private var session: QuiltSession
+    let isPresented: Binding<Bool>
+    let onDismiss: (() -> Void)?
+    let sheet: () -> Sheet
+    init(isPresented: Binding<Bool>, onDismiss: (() -> Void)?, sheet: @escaping () -> Sheet) {
+        self.isPresented = isPresented; self.onDismiss = onDismiss; self.sheet = sheet
+    }
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: isPresented, onDismiss: onDismiss) { sheet().environmentObject(session) }
+    }
+}
+
+private struct QuiltItemSheet<Item: Identifiable, Sheet: View>: ViewModifier {
+    @EnvironmentObject private var session: QuiltSession
+    let item: Binding<Item?>
+    let onDismiss: (() -> Void)?
+    let sheet: (Item) -> Sheet
+    init(item: Binding<Item?>, onDismiss: (() -> Void)?, sheet: @escaping (Item) -> Sheet) {
+        self.item = item; self.onDismiss = onDismiss; self.sheet = sheet
+    }
+    func body(content: Content) -> some View {
+        content.sheet(item: item, onDismiss: onDismiss) { sheet($0).environmentObject(session) }
     }
 }
 
@@ -356,18 +403,18 @@ struct DiscoveryToolbar: ViewModifier {
                 }
             }
             .onChange(of: session.searching) { _, now in focused = now }
-            .sheet(isPresented: $about, onDismiss: { session.sheetDismissed() }) { QuiltInfoSheet() }
-            .sheet(isPresented: $display) { DisplaySheet() }
-            .sheet(isPresented: $signIn) {
+            .quiltSheet(isPresented: $about, onDismiss: { session.sheetDismissed() }) { QuiltInfoSheet() }
+            .quiltSheet(isPresented: $display) { DisplaySheet() }
+            .quiltSheet(isPresented: $signIn) {
                 SignInSheet(api: session.api, quiltName: session.instance?.name ?? session.quilt.name) { user in
                     session.signedIn(user)
                 }
             }
-            .sheet(isPresented: $notifications, onDismiss: { session.sheetDismissed() }) { NotificationsSheet() }
-            .sheet(isPresented: $adding, onDismiss: { session.sheetDismissed() }) { NewPatchSheet() }
-            .sheet(isPresented: $inviting, onDismiss: { session.sheetDismissed() }) { InviteSheet() }
-            .sheet(isPresented: $joining, onDismiss: { session.sheetDismissed() }) { PatchInviteSheet() }
-            .sheet(isPresented: $settings, onDismiss: leaveSettings) {
+            .quiltSheet(isPresented: $notifications, onDismiss: { session.sheetDismissed() }) { NotificationsSheet() }
+            .quiltSheet(isPresented: $adding, onDismiss: { session.sheetDismissed() }) { NewPatchSheet() }
+            .quiltSheet(isPresented: $inviting, onDismiss: { session.sheetDismissed() }) { InviteSheet() }
+            .quiltSheet(isPresented: $joining, onDismiss: { session.sheetDismissed() }) { PatchInviteSheet() }
+            .quiltSheet(isPresented: $settings, onDismiss: leaveSettings) {
                 SettingsSheet { exit in settingsExit = exit; settings = false }
             }
     }

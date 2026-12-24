@@ -186,7 +186,7 @@ struct ClaimPatchView: View {
         // The emailed link is opened in the browser. Coming back is when the
         // answer may have changed, so that is when it is asked again.
         .onChange(of: scenePhase) { _, now in if now == .active { Task { await load() } } }
-        .sheet(isPresented: $settingUp) {
+        .quiltSheet(isPresented: $settingUp) {
             if let claim = state?.claim, let listing {
                 NavigationStack {
                     PatchFormView(mode: .setup(claimID: claim.id, slug: slug, expiresAt: claim.setupExpiresAt),

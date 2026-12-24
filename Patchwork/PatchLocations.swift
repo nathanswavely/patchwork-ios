@@ -167,7 +167,7 @@ struct LocationsField: View {
                 .accessibilityIdentifier("addLocation")
             }
         }
-        .sheet(item: $editing) { asked in
+        .quiltSheet(item: $editing) { asked in
             LocationSheet(location: asked.location, isNew: asked.id == list.count, center: center) { saved in
                 if asked.id < list.count { list[asked.id] = saved } else { list.append(saved) }
             }

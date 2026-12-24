@@ -154,7 +154,7 @@ private struct HelpRequestsList: View {
             .task(id: state) { await load() }
             .onAppear { if stale { stale = false; Task { await load() } } }
             .refreshable { await load() }
-            .sheet(isPresented: $adding) {
+            .quiltSheet(isPresented: $adding) {
                 HelpRequestSheet(quilt: quilt, patch: patch) { changed(); Task { await load() } }
             }
     }

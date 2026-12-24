@@ -10,6 +10,20 @@ import XCTest
 final class EventEditingFlowTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
+    func testReportAnEvent() {
+        let app = launchSignedIn()
+        openRepairCafeCalendar(app)
+        openEvent(app, "Toaster triage")
+        let report = app.buttons["eventReport"]
+        XCTAssertTrue(scroll(app, to: report), "a signed-in reader can report an event")
+        report.tap()
+        XCTAssertTrue(app.staticTexts["reportHeading"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["reportHeading"].label, "Report this event")
+        app.buttons["reportSubmit"].tap()
+        XCTAssertTrue(app.staticTexts["reportSentHeading"].waitForExistence(timeout: 10))
+        app.buttons["reportDone"].tap()
+    }
+
     /// Edit: the form opens filled and on the event's clock, says plainly
     /// that the old "repeats" word is not something it can change, and
     /// sends what changed — a longer title and a location cleared, which

@@ -148,7 +148,7 @@ struct InviteSheet: View {
         // The codes are the only way back in on a quilt with no mail: the
         // sheet is not let go of until they are saved.
         .interactiveDismissDisabled(busy || holdingCodes)
-        .sheet(isPresented: $joiningPatch, onDismiss: { if session.patchWaiting { dismiss() } }) {
+        .quiltSheet(isPresented: $joiningPatch, onDismiss: { if session.patchWaiting { dismiss() } }) {
             PatchInviteSheet(token: PatchInvites.token(link, quiltHost: session.quilt.url.host() ?? "") ?? "")
         }
         .task { if arrived, step == .paste, session.me == nil { await check() } }

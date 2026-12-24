@@ -128,7 +128,7 @@ private struct LinkedScreen: View {
             .background(Color.pwGround.ignoresSafeArea())
             .modifier(SheetDone())
         }
-        .sheet(item: $browsing) { InAppSafari(url: $0).ignoresSafeArea() }
+        .quiltSheet(item: $browsing) { InAppSafari(url: $0).ignoresSafeArea() }
         .task { await resolve() }
     }
     private var webURL: URL {

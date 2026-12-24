@@ -99,7 +99,7 @@ struct QuiltBrowser: View {
         .modifier(NoEdgeEffect(active: mode != "List" && !session.searching))
         .modifier(DiscoveryToolbar(filter: $filtering))
         .toolbar(firstLook ? .hidden : .automatic, for: .navigationBar, .tabBar)
-        .sheet(isPresented: $filtering, onDismiss: { if let patch = pending { pending = nil; session.open(patch) } }) { FilterSheet() }
+        .quiltSheet(isPresented: $filtering, onDismiss: { if let patch = pending { pending = nil; session.open(patch) } }) { FilterSheet() }
     }
     /// One temporary overlay at a time: a tap on the surface behind the filter
     /// sheet closes the sheet first, then docks the patch.

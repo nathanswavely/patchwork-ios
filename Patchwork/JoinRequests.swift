@@ -642,7 +642,7 @@ struct FollowersView: View {
                 ProgressView()
             }
         }
-        .sheet(item: $banning, onDismiss: { confirming = chosenBan; chosenBan = nil }) { member in
+        .quiltSheet(item: $banning, onDismiss: { confirming = chosenBan; chosenBan = nil }) { member in
             BanSheet(name: member.name) { until in chosenBan = PendingAct(act: .ban(until: until), member: member) }
         }
         .confirmingAct($confirming) { asked in

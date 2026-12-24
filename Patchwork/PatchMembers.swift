@@ -140,10 +140,10 @@ struct PatchMemberList: View {
         } message: { asked in
             Text(asked.act.consequence(for: asked.member))
         }
-        .sheet(item: $banning, onDismiss: { confirming = chosenBan; chosenBan = nil }) { member in
+        .quiltSheet(item: $banning, onDismiss: { confirming = chosenBan; chosenBan = nil }) { member in
             BanSheet(name: member.name) { until in chosenBan = MemberActOn(act: .ban(until: until), member: member) }
         }
-        .sheet(item: $proposing) { member in
+        .quiltSheet(item: $proposing) { member in
             ProposalFormSheet(slug: slug, rules: overview?.rules, seats: overview?.seats ?? [],
                               nextContestOpens: overview?.nextContestOpens, isPatchAdmin: runs,
                               removalTarget: member.userId) { _ in
@@ -152,7 +152,7 @@ struct PatchMemberList: View {
                 // form has already announced.
             }
         }
-        .sheet(item: $titling) { member in
+        .quiltSheet(item: $titling) { member in
             MemberTitleSheet(member: member) { title in
                 Task { await relabel(member, done: title.isEmpty ? "Title removed" : "Title saved") { try await session.api.setMemberTitle(slug: slug, userId: $0, title) } }
             }
