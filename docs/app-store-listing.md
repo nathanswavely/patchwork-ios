@@ -1,4 +1,4 @@
-# App Store listing: Seamlet for Patchwork 1.0
+# App Store listing: Seamlet for Patchwork 1.0.1
 
 A draft for App Store Connect (app `6822570608`, locale en-US). Edit the
 text here; once it reads right, `asc` can enter it. Character limits are
@@ -12,11 +12,9 @@ Seamlet for Patchwork
 
 ## Subtitle (30)
 
-Your town's community quilt
+Your town's events and groups
 
-Alternatives:
-- Local groups, events, votes
-- Find and run local groups
+(1.0 went out with "Your town's community quilt".)
 
 ## Promotional text (170)
 
@@ -51,11 +49,19 @@ Download your data at any time, or delete your account from the app. Communities
 
 Seamlet is free and open source. Lancaster's quilt is featured when you first open the app, and you can add any other Patchwork quilt by its web address.
 
+## What's New in 1.0.1 (4000)
+
+• Fixes a crash that could happen when you opened a patch
+• Report a patch, an event, a proposal or a comment
+• Answer a patch's sense checks, and say why when you reject a proposal that needs everyone's agreement
+• Remove a member the way your patch decides, by a vote or by its admins
+• Changing your passkeys or recovery codes now asks you to confirm it's you
+
 ## Keywords (100, commas, no spaces)
 
-local,events,neighborhood,groups,clubs,venues,noticeboard,co-op,vote,calendar,civic,lancaster
+local,community,neighborhood,clubs,venues,bands,noticeboard,co-op,vote,calendar,civic,lancaster
 
-(Leaves out "Seamlet" and "Patchwork", which the name already covers, and "community" and "town", which the subtitle does.)
+(Leaves out "Seamlet" and "Patchwork", which the name already covers, and "town", "events" and "groups", which the subtitle does.)
 
 ## URLs
 
@@ -76,7 +82,7 @@ local,events,neighborhood,groups,clubs,venues,noticeboard,co-op,vote,calendar,ci
 
 ## Price and availability
 
-Free. Available in all territories, or only the United States while Lancaster is the only featured quilt.
+Free. Available in the United States only.
 
 ## Content rights
 
@@ -114,7 +120,7 @@ Draft. The app sends data only to the quilt you sign in to, and Lancaster's quil
 >
 > To sign in: account menu (top right) → Sign in → "Use a recovery code instead" → enter the username and a recovery code. Each recovery code works once; spare codes: _CODE-2_, _CODE-3_.
 >
-> People post only inside patches (community groups) they belong to; there is no public feed and no private messaging. A notice or reply can be reported ("Report this notice", "Report this reply"), and those reports go to the patch's admins. A person can be reported from their profile ("Report this person"), and that report goes to the quilt's stewards. A person can block another person with "Block" on their profile, or beside any notice, reply or comment they wrote; Settings → Blocked people lists them, each with Unblock. To delete an account: Settings → Delete account.
+> People post only inside patches (community groups) they belong to; there is no public feed and no private messaging. A notice or reply can be reported ("Report this notice", "Report this reply"), and those reports go to the patch's admins. So does a comment under a proposal ("Report this comment"), which goes on to the quilt's stewards if nobody answers within a day. A patch, an event or a proposal can be reported to the quilt's stewards. A person can be reported from their profile ("Report this person"), and that report goes to the quilt's stewards. A person can block another person with "Block" on their profile, or beside any notice, reply or comment they wrote; Settings → Blocked people lists them, each with Unblock. To delete an account: Settings → Delete account.
 
 Blocking needs the server change (web #494) deployed to Lancaster and an app build with blocking before submitting. Check each path against that build.
 
